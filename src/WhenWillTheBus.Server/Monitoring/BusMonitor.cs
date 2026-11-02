@@ -9,6 +9,7 @@ using WhenWillTheBus.Core.Storage;
 using WhenWillTheBus.Server.Cleanup;
 using WhenWillTheBus.Server.Devices;
 using WhenWillTheBus.Server.Media;
+using WhenWillTheBus.Server.HomeAssistant;
 using WhenWillTheBus.Server.LiveActivity;
 
 namespace WhenWillTheBus.Server.Monitoring;
@@ -31,6 +32,7 @@ public sealed class BusMonitor(
     WheresTheBusClient client,
     PredictionEngine engine,
     LiveActivityPublisher publisher,
+    HomeAssistantPublisher homeAssistant,
     RunAlerter alerter,
     DeviceRegistry registry,
     ClientRegistry clients,
@@ -238,6 +240,13 @@ public sealed class BusMonitor(
             // admits it has neither. The aboard stages draw a bar from elapsed
             // time and never needed it.
             await publisher
+                .PublishAsync(student, journey, prediction, info, now, token)
+                .ConfigureAwait(false);
+
+            // The same picture for Home Assistant. It swallows its own
+            // failures: a broker being down must never cost a Lock Screen
+            // update.
+            await homeAssistant
                 .PublishAsync(student, journey, prediction, info, now, token)
                 .ConfigureAwait(false);
 

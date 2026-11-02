@@ -43,3 +43,11 @@ services:
       # drive times are empty-road times from the roads server.
       WWTB_Travel__RoadsUrl: ${ROADS_URL:-}
       WWTB_Travel__TomTomApiKey: ${TOMTOM_API_KEY:-}
+      # Each rider's bus, published to Home Assistant over MQTT with discovery
+      # (sensor.whenwillthebus_<first name>_*). Blank host turns it off. The
+      # password is a secret; scripts/portainer-redeploy.sh --set-mqtt makes
+      # the broker user and sets all four.
+      WWTB_HomeAssistant__Host: ${MQTT_HOST:-}
+      WWTB_HomeAssistant__Port: ${MQTT_PORT:-1883}
+      WWTB_HomeAssistant__Username: ${MQTT_USERNAME:-}
+      WWTB_HomeAssistant__Password: ${MQTT_PASSWORD:-}

@@ -18,6 +18,7 @@ using WhenWillTheBus.Server.LiveActivity;
 using WhenWillTheBus.Server.Media;
 using WhenWillTheBus.Server.Monitoring;
 using WhenWillTheBus.Server.Travel;
+using WhenWillTheBus.Server.HomeAssistant;
 
 // Container health check.
 //
@@ -144,6 +145,14 @@ builder.Services.AddHttpClient<DriveTimes>(http => http.Timeout = TimeSpan.FromS
 
 // Both places are in its URLs, and TomTom's carries the key.
 builder.Logging.AddFilter("System.Net.Http.HttpClient.DriveTimes", LogLevel.Warning);
+
+// Each rider's bus, published to Home Assistant over MQTT with discovery --
+// what the ha-wheresthebus integration used to poll for itself. Blank host
+// turns it off.
+builder.Services
+    .AddOptions<HomeAssistantOptions>()
+    .Bind(builder.Configuration.GetSection(HomeAssistantOptions.Section));
+builder.Services.AddSingleton<HomeAssistantPublisher>();
 
 builder.Services.AddSingleton<BusMonitor>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<BusMonitor>());
