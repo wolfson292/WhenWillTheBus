@@ -324,9 +324,16 @@ public sealed class BusMonitor(
             logger.LogWarning("Rider {From} is now {To}; moved their history across", from, to);
         }
 
-        foreach (Student student in fresh.Values)
+        foreach (Student student in fresh.Values.ToList())
         {
-            _names[student.ChildId] = student.Name;
+            // A read that leaves the name out must not forget it: the name is
+            // what finds this rider's history the next time the id changes.
+            string? known = KnownName(student, _names.GetValueOrDefault(student.ChildId));
+            _names[student.ChildId] = known;
+            if (known is not null && known != student.Name)
+            {
+                fresh[student.ChildId] = student with { Name = known };
+            }
         }
 
         _students = fresh;
@@ -404,6 +411,14 @@ public sealed class BusMonitor(
     }
 
     /// <summary>
+    /// The name to keep for a rider: the roster's, unless it left the name out
+    /// and an earlier read had it.
+    /// </summary>
+    public static string? KnownName(Student student, string? previous) =>
+        RosterReader.RealName(student.ChildId, student.Name)
+        ?? RosterReader.RealName(student.ChildId, previous);
+
+    /// <summary>
     /// Which riders with history now appear on the roster under another id.
     /// </summary>
     /// <remarks>
@@ -421,7 +436,7 @@ public sealed class BusMonitor(
 
         foreach (long from in gone)
         {
-            string? name = known[from]?.Trim();
+            string? name = RosterReader.RealName(from, known[from]);
             List<long> matches = name is null
                 ? (gone.Count == 1 && roster.Count == 1 ? [.. roster.Keys] : [])
                 : [.. roster.Values

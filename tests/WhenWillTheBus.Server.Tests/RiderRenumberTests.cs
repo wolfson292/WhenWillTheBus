@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using WhenWillTheBus.Core;
+using WhenWillTheBus.Core.Api;
 using WhenWillTheBus.Core.Model;
 using WhenWillTheBus.Core.Prediction;
 using WhenWillTheBus.Core.Storage;
@@ -59,6 +60,27 @@ public sealed class RiderRenumberTests
         Dictionary<long, string?> known = new() { [1] = "Willow" };
 
         Assert.Empty(BusMonitor.Renumbered(roster, known));
+    }
+
+    [Fact]
+    public void APlaceholderNameCountsAsNoName()
+    {
+        // 10 Nov: the file held "Rider 19457624" after a nameless roster read,
+        // and the new id arrived as Willow. One gone, one on the roster: move it.
+        Dictionary<long, Student> roster = new() { [19690950] = Rider(19690950, "Willow Eliza Wolf") };
+        Dictionary<long, string?> known = new() { [19457624] = "Rider 19457624", [19690950] = "Willow Eliza Wolf" };
+
+        Assert.Equal([(19457624L, 19690950L)], BusMonitor.Renumbered(roster, known));
+    }
+
+    [Fact]
+    public void ANamelessRosterReadKeepsTheNameAlreadyKnown()
+    {
+        Student nameless = Rider(19457624, RosterReader.Placeholder(19457624));
+
+        Assert.Equal("Willow Eliza Wolf", BusMonitor.KnownName(nameless, "Willow Eliza Wolf"));
+        Assert.Null(BusMonitor.KnownName(nameless, null));
+        Assert.Equal("Willow", BusMonitor.KnownName(Rider(1, "Willow"), "Old name"));
     }
 
     [Fact]
