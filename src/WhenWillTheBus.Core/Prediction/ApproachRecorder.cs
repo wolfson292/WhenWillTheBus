@@ -42,6 +42,20 @@ public sealed class ApproachRecorder
     /// </summary>
     public double? Previous { get; private set; }
 
+    /// <summary>
+    /// Whether the last fix that was actually SEEN was nearer the stop than the
+    /// one seen before it, by more than a parked bus's fixes wander. A bus
+    /// heading out to wait somewhere is moving, and inside the departure ring,
+    /// but it has not set off for the stop; and one standing still reads 2.51,
+    /// 2.50, 2.51 miles, which must not count as coming.
+    /// </summary>
+    public bool Closing => _lastSeen is double last
+        && _seenBefore is double before
+        && before - last > Tuning.ParkedRadiusMiles;
+
+    private double? _lastSeen;
+    private double? _seenBefore;
+
     /// <summary>Fold one reading into the approach.</summary>
     /// <param name="distanceMiles">Drives the rungs and decides arrival.</param>
     /// <param name="position">What the route match reads back later.</param>
@@ -81,6 +95,9 @@ public sealed class ApproachRecorder
             Previous = null;
             return;
         }
+
+        _seenBefore = _lastSeen;
+        _lastSeen = distanceMiles;
 
         if (distanceMiles <= arrivalThresholdMiles)
         {

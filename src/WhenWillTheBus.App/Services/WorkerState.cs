@@ -154,6 +154,8 @@ public static class WorkerState
             RouteSamples = (int?)p.Long("routeSamples"),
             AnchorSamples = (int?)p.Long("anchorSamples"),
             AnchoredAtMiles = p.Double("anchoredAtMiles"),
+            ParkedSince = ReadInstant(p, "parkedSince"),
+            ParkedMiles = p.Double("parkedMiles"),
         };
     }
 

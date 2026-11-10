@@ -315,6 +315,50 @@ public sealed class PredictionEngine(LocalClock clock)
             // Asked ONCE, here, for all three bases.
             bool arrived = AlreadyArrived(student.ChildId, run, Clock.DateOf(now));
 
+            // 0. A bus PARKED short of the stop is not on its way, wherever it
+            //    stands. Both live bases assume it is moving: the route match
+            //    reads the spot as "this far along" and the answer slides with
+            //    the clock for as long as it stays there. So hold the usual
+            //    time, unless even setting off now could not make it -- then
+            //    the honest answer is how long the route takes from here.
+            if (!arrived
+                && IsWatching(student, run, now)
+                && ParkedOn(student.ChildId, run, now) is (DateTimeOffset since, double parkedMiles))
+            {
+                RouteEstimate? fromHere = RouteArrival(student, run, now);
+                DateTimeOffset usual = Clock.AtLocal(Clock.DateOf(now), learned ?? scheduled.Value);
+                if (usual < now)
+                {
+                    usual = now;
+                }
+
+                bool routeLater = fromHere is not null && fromHere.Value.Arrival > usual;
+                bool haveSpan = _bounds.TryGetValue((student.ChildId, run), out (TimeOnly Earliest, TimeOnly Latest) span);
+
+                candidates.Add(new ArrivalPrediction
+                {
+                    Run = run,
+                    Arrival = routeLater ? fromHere!.Value.Arrival : usual,
+                    Source = learned is not null || routeLater ? PredictionSource.Learned : PredictionSource.Scheduled,
+                    Basis = routeLater
+                        ? PredictionBasis.Route
+                        : learned is not null ? PredictionBasis.Historical : PredictionBasis.Scheduled,
+                    Samples = samples,
+                    SpreadMinutes = spread,
+                    Outliers = outliers,
+                    Scheduled = scheduled,
+                    RouteSamples = routeLater ? fromHere!.Value.Seen : null,
+                    Earliest = routeLater ? fromHere!.Value.Earliest
+                        : haveSpan ? Clock.AtLocal(Clock.DateOf(now), span.Earliest) : null,
+                    Latest = routeLater ? fromHere!.Value.Latest
+                        : haveSpan ? Clock.AtLocal(Clock.DateOf(now), span.Latest) : null,
+                    Centre = learned ?? scheduled,
+                    ParkedSince = since,
+                    ParkedMiles = parkedMiles,
+                });
+                continue;
+            }
+
             // 1. Where the bus has got to along the route beats both the rung
             //    ladder and the clock, because it is the only one of the three
             //    that reconsiders on every position report.
@@ -327,6 +371,7 @@ public sealed class PredictionEngine(LocalClock clock)
                     Arrival = onRoute.Value.Arrival,
                     Source = PredictionSource.Learned,
                     Basis = PredictionBasis.Route,
+                    Closing = ClosingIn(student.ChildId, run, now),
                     Samples = samples,
                     SpreadMinutes = spread,
                     Outliers = outliers,
@@ -350,6 +395,7 @@ public sealed class PredictionEngine(LocalClock clock)
                     Arrival = anchored.Value.Arrival,
                     Source = PredictionSource.Learned,
                     Basis = PredictionBasis.Approach,
+                    Closing = ClosingIn(student.ChildId, run, now),
                     Samples = samples,
                     SpreadMinutes = spread,
                     Outliers = outliers,
@@ -534,6 +580,18 @@ public sealed class PredictionEngine(LocalClock clock)
             heading = Geo.HeadingOf(sofar);
         }
 
+        // NOT FROM A BUS THAT HAS NOT YET BEEN SEEN TO MOVE. A route passes the
+        // same roads both ways, and without a heading a fix on the final
+        // approach road matches the final approach whichever way the bus is
+        // going. On 3 Nov the first fix of the morning came at 07:19, 0.6 miles
+        // out and heading AWAY to a layover; matched with no heading it read as
+        // three minutes from the stop, and the five-minute alert went out for a
+        // bus that arrived at 07:54. The next fix, thirty seconds on, has one.
+        if (heading is null)
+        {
+            return null;
+        }
+
         List<int> remainders = [];
         foreach (RunArrival past in ArrivalsFor(student.ChildId))
         {
@@ -636,6 +694,58 @@ public sealed class PredictionEngine(LocalClock clock)
             kept.Count,
             crossed.AddSeconds(kept[0]),
             crossed.AddSeconds(kept[^1]));
+    }
+
+    /// <summary>Whether today's approach was last seen getting nearer the stop.</summary>
+    private bool ClosingIn(long childId, Run run, DateTimeOffset now) =>
+        _approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+        && journey.Closing;
+
+    /// <summary>
+    /// Whether the bus has stood still, well short of the stop, for long enough
+    /// to be parked: since when, and how far out.
+    /// </summary>
+    /// <remarks>
+    /// Judged on the fixes the bus was actually SEEN at, never the stale ones
+    /// repeated: a frozen feed is not a bus standing still. Walks back from
+    /// the latest fix for as long as each earlier one lies within
+    /// <see cref="Tuning.ParkedRadiusMiles"/> of it, so the moment the bus
+    /// pulls away the latest fix leaves the cluster and it is moving again.
+    /// </remarks>
+    private (DateTimeOffset Since, double Miles)? ParkedOn(long childId, Run run, DateTimeOffset now)
+    {
+        RiderInfo? info = _latest.GetValueOrDefault(childId);
+        if (info is null
+            || info.Status == BusStatusKind.Inactive
+            || info.DistanceMiles is not double miles
+            || miles <= Tuning.ParkedBeyondMiles)
+        {
+            return null;
+        }
+
+        if (!_approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+            || journey.Arrived
+            || journey.Track.Count < 2)
+        {
+            return null;
+        }
+
+        IReadOnlyList<(DateTimeOffset When, double Latitude, double Longitude)> track = journey.Track;
+        (DateTimeOffset When, double Latitude, double Longitude) last = track[^1];
+        DateTimeOffset since = last.When;
+
+        for (int index = track.Count - 2; index >= 0; index--)
+        {
+            (DateTimeOffset When, double Latitude, double Longitude) earlier = track[index];
+            if (Geo.DistanceMiles(earlier.Latitude, earlier.Longitude, last.Latitude, last.Longitude) > Tuning.ParkedRadiusMiles)
+            {
+                break;
+            }
+
+            since = earlier.When;
+        }
+
+        return last.When - since >= Tuning.ParkedAfter ? (since, miles) : null;
     }
 
     /// <summary>

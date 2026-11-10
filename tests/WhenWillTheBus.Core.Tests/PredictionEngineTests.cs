@@ -39,7 +39,7 @@ public sealed class PredictionEngineTests
         GeoPoint parked = EngineFixtures.WhereItWasWith(600);
 
         DateTimeOffset live = EngineFixtures.LocalAt(2026, 9, 17, 7, 50);
-        engine.Observe(EngineFixtures.MorningOnly, EngineFixtures.Reading(parked, 2.0), live);
+        EngineFixtures.SeenMoving(engine, 600, 2.0, live);
         ArrivalPrediction? fresh = engine.PredictNextArrival(EngineFixtures.MorningOnly, live);
 
         Assert.NotNull(fresh);
@@ -152,10 +152,10 @@ public sealed class PredictionEngineTests
         PredictionEngine engine = WithTwoPastMornings();
         DateTimeOffset first = EngineFixtures.LocalAt(2026, 9, 17, 7, 50);
 
-        engine.Observe(
-            EngineFixtures.MorningOnly, EngineFixtures.Reading(EngineFixtures.WhereItWasWith(600), 2.0), first);
+        EngineFixtures.SeenMoving(engine, 600, 2.0, first);
         ArrivalPrediction? published = engine.PredictNextArrival(EngineFixtures.MorningOnly, first);
         Assert.NotNull(published);
+        Assert.Equal(PredictionBasis.Route, published.Basis);
 
         // Half a minute later, a position implying fifteen seconds more to run.
         // That is noise, not news.

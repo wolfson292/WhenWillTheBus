@@ -114,7 +114,7 @@ public static class BusView
             .ToList();
 
     /// <summary>The Bus tab: BusPage.Refresh.</summary>
-    private static object Card(
+    public static object Card(
         Student student,
         Journey journey,
         ArrivalPrediction? prediction,
@@ -150,6 +150,7 @@ public static class BusView
                 // close in: a ticking clock off the timetable reads as a
                 // measurement it is not.
                 ticking = reporting
+                    && !prediction.Parked
                     && prediction.Basis is PredictionBasis.Route or PredictionBasis.Approach
                     && moment - now > TimeSpan.Zero
                     && moment - now <= CountdownCeiling,
@@ -195,7 +196,15 @@ public static class BusView
                     right = journey.Stage is JourneyStage.ToSchool ? "school" : "your stop",
                 }
                 : null,
-            confidence = new { filled, colour, label, text = ConfidenceText(prediction) },
+            confidence = new
+            {
+                filled,
+                colour,
+                label = prediction.Parked ? "bus parked" : label,
+                text = prediction.ParkedSince is DateTimeOffset since
+                    ? Parked(prediction, Clock(clock, since, "h:mm tt"))
+                    : ConfidenceText(prediction),
+            },
             facts = new
             {
                 // The INSTANT, not an age: an age changes every minute a bus is running.
@@ -332,6 +341,13 @@ public static class BusView
         PredictionBasis.Scheduled => (1, "far", "timetable only"),
         _ => (0, "far", "nothing yet"),
     };
+
+    /// <summary>BusPage.Parked: said instead of how the time was worked out, while the bus waits.</summary>
+    private static string Parked(ArrivalPrediction prediction, string since) =>
+        $"The bus has been parked {prediction.ParkedMiles?.ToString("F1", CultureInfo.InvariantCulture)} miles out since {since}. "
+        + (prediction.Basis == PredictionBasis.Route
+            ? "It is past its usual time, so this is how long the route takes from there once it moves."
+            : "Showing its usual time until it moves.");
 
     private static string ConfidenceText(ArrivalPrediction prediction) => prediction.Basis switch
     {

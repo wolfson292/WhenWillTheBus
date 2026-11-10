@@ -164,8 +164,7 @@ public sealed class HistoryStoreTests
         restored.LoadHistory(EngineFixtures.ChildId, HistoryStore.Deserialise(json)[0].Arrivals);
 
         DateTimeOffset now = EngineFixtures.LocalAt(2026, 9, 17, 7, 50);
-        restored.Observe(
-            EngineFixtures.MorningOnly, EngineFixtures.Reading(EngineFixtures.WhereItWasWith(600), 2.0), now);
+        EngineFixtures.SeenMoving(restored, 600, 2.0, now);
 
         ArrivalPrediction? prediction = restored.PredictNextArrival(EngineFixtures.MorningOnly, now);
 

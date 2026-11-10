@@ -74,6 +74,16 @@ internal static class EngineFixtures
         return new GeoPoint(Latitude, WestEnd + (step * LegLongitude));
     }
 
+    /// <summary>
+    /// Observe the bus thirty seconds short of <paramref name="remaining"/>,
+    /// then at it: the route estimate wants a heading, which one fix lacks.
+    /// </summary>
+    public static void SeenMoving(PredictionEngine engine, double remaining, double distanceMiles, DateTimeOffset now)
+    {
+        engine.Observe(MorningOnly, Reading(WhereItWasWith(remaining + 30), distanceMiles + 0.1), now.AddSeconds(-30));
+        engine.Observe(MorningOnly, Reading(WhereItWasWith(remaining), distanceMiles), now);
+    }
+
     public static RiderInfo Reading(
         GeoPoint bus,
         double distanceMiles,

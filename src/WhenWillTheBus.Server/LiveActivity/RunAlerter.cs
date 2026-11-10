@@ -62,7 +62,7 @@ public sealed class RunAlerter(
 
         (long, string) key = (student.ChildId, journeyId);
         RunAlert sent = _sent.GetValueOrDefault(key);
-        RunAlert due = RunAlerts.Due(journey, info?.DistanceMiles, now, sent);
+        RunAlert due = RunAlerts.Due(journey, info?.DistanceMiles, now, sent, prediction);
         if (due == RunAlert.None)
         {
             return;

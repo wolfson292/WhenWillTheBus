@@ -116,6 +116,35 @@ public static class Tuning
     public static readonly TimeSpan FinalAlertLead = TimeSpan.FromMinutes(5);
 
     /// <summary>
+    /// How long the bus must stand still before it counts as parked rather than
+    /// stopped. Longer than a red light or a stop for another child, short
+    /// enough to catch a layover well before it has done any damage.
+    /// </summary>
+    /// <remarks>
+    /// From Mon 2 Nov the morning bus began reporting forty minutes early and
+    /// waiting 2.6 miles out, inside <see cref="DepartedMiles"/>, from about
+    /// 07:17 to 07:43. Every past journey had passed that spot moving, about
+    /// seven minutes from the stop, so the route match said "seven minutes" for
+    /// as long as it stood there. The five-minute alert went out at 07:19 on
+    /// 3 Nov and 07:23 on 4 Nov, for buses that came at 07:54 and 08:00.
+    /// </remarks>
+    public static readonly TimeSpan ParkedAfter = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// How far the fixes may wander while the bus counts as standing still:
+    /// about eighty metres, several times GPS scatter and well under a block.
+    /// </summary>
+    public const double ParkedRadiusMiles = 0.05;
+
+    /// <summary>
+    /// Nearer than this a bus standing still is not parked, it is working: a
+    /// stop for another child, or waiting at the rider's own stop. Both layovers
+    /// seen so far, the depot at 3.0 miles and the 2.6-mile wait from 2 Nov,
+    /// are well outside it.
+    /// </summary>
+    public const double ParkedBeyondMiles = 1.0;
+
+    /// <summary>
     /// How far a new estimate must move before the published one follows it,
     /// used ONLY when there is no band to judge against.
     /// </summary>

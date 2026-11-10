@@ -46,11 +46,21 @@ public static class RunAlerts
 {
     /// <summary>The alerts due now that have not already been sent for this journey.</summary>
     /// <param name="sent">What has already gone out for this journey.</param>
+    /// <param name="prediction">
+    /// The estimate behind <see cref="Journey.Target"/>. A bus the engine judges
+    /// PARKED has not set off and is not five minutes away, whatever the clock
+    /// or the distance says: from 2 Nov it waited 2.6 miles out, inside the
+    /// departure ring, and both alerts went out over half an hour early. In the
+    /// morning the bus must also have been seen moving along its route, which
+    /// a usual-time estimate cannot say, and getting NEARER: on 2, 3 and 4 Nov
+    /// it drove out to its layover first, inside the ring and moving away.
+    /// </param>
     public static RunAlert Due(
         Journey journey,
         double? distanceMiles,
         DateTimeOffset now,
-        RunAlert sent)
+        RunAlert sent,
+        ArrivalPrediction? prediction = null)
     {
         // Heading for the rider's stop, and nothing else. At the stop, on the
         // ride to school, and home, the stage alerts already say it.
@@ -61,7 +71,13 @@ public static class RunAlerts
             return RunAlert.None;
         }
 
-        bool finalDue = journey.Target is not null && journey.Target.Value - now <= Tuning.FinalAlertLead;
+        bool parked = prediction?.Parked == true;
+        bool finalDue = !parked
+            && journey.Target is not null
+            && journey.Target.Value - now <= Tuning.FinalAlertLead;
+        bool moving = !parked
+            && (prediction is null
+                || (prediction.Basis is PredictionBasis.Route or PredictionBasis.Approach && prediction.Closing));
 
         // Aboard IS under way. In the morning the bus has to be seen to leave
         // where it waits; the five-minute mark implies it has, or a morning
@@ -69,7 +85,7 @@ public static class RunAlerts
         // without a fix -- would never start a card at all, and would say
         // "five minutes" to a phone with nothing on its Lock Screen.
         bool underway = afternoon
-            || (distanceMiles is double miles && miles <= Tuning.DepartedMiles)
+            || (moving && distanceMiles is double miles && miles <= Tuning.DepartedMiles)
             || finalDue;
 
         RunAlert due = RunAlert.None;

@@ -53,6 +53,23 @@ public sealed record ArrivalPrediction
     /// </summary>
     public TimeOnly? Centre { get; init; }
 
+    /// <summary>
+    /// Set while the bus is parked short of the stop: since when it has stood
+    /// still. The arrival is then the usual time, or how long the route takes
+    /// from where it stands if that is later -- never a countdown that slides
+    /// along with the clock.
+    /// </summary>
+    public DateTimeOffset? ParkedSince { get; init; }
+
+    /// <summary>How far from the stop the bus is parked, while it is.</summary>
+    public double? ParkedMiles { get; init; }
+
+    /// <summary>Whether the bus's last two seen fixes were getting nearer the stop.</summary>
+    public bool Closing { get; init; }
+
+    /// <summary>Whether the bus is parked short of the stop.</summary>
+    public bool Parked => ParkedSince is not null;
+
     /// <summary>How wide the band is. Floored, because two agreeing journeys are not certainty.</summary>
     public TimeSpan? Uncertainty => Earliest is null || Latest is null ? null : Latest.Value - Earliest.Value;
 }
