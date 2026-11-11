@@ -289,8 +289,22 @@ show. The worker has never pushed to a real device.
 - A map view for the bus marker.
 - Adaptive scan polling; the 5-minute interval is known to be too slow around
   afternoon loading.
-- The endogenous "pace ratio" for traffic, which the handoff designs but
-  deliberately leaves unbuilt.
+
+**Tried and rejected**
+
+- The endogenous "pace ratio" for traffic, which the handoff designs.
+  Backtested on 10 Nov 2026 with `tools/Backtest` against 52 recorded runs,
+  each judged only against the others: five minutes out the plain route
+  estimate was typically 1.0 min off (1.7 min at the 90th percentile), and no
+  pace ratio beat it at any horizon. The versions that can push an estimate
+  later took the misses of more than two minutes late from 2 to 4-6, which is
+  the direction that leaves a child on the kerb; the earlier-only version came
+  out even. The pace reading is mostly stops for other children, not traffic.
+  Re-run it with a term of data, or to score any other traffic source:
+
+  ```bash
+  dotnet run --project tools/Backtest -- ~/history-copy.json --earlier
+  ```
 
 ---
 
