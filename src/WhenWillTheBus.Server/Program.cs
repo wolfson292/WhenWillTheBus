@@ -146,6 +146,18 @@ builder.Services.AddHttpClient<DriveTimes>(http => http.Timeout = TimeSpan.FromS
 // Both places are in its URLs, and TomTom's carries the key.
 builder.Logging.AddFilter("System.Net.Http.HttpClient.DriveTimes", LogLevel.Warning);
 
+// Live traffic along the bus's route from Apple Maps, asked once a minute
+// during a watched run and kept with the run. Recorded only. The team is the
+// one that signs pushes unless told otherwise; the Maps key is its own.
+builder.Services.PostConfigure<TravelOptions>(travel =>
+    travel.AppleMapsTeamId ??= builder.Configuration["Apns:TeamId"]);
+builder.Services.AddHttpClient(AppleMaps.Client, http => http.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<AppleMaps>();
+builder.Services.AddSingleton<TrafficRecorder>();
+
+// Its URLs carry where the bus is.
+builder.Logging.AddFilter($"System.Net.Http.HttpClient.{AppleMaps.Client}", LogLevel.Warning);
+
 // Each rider's bus, published to Home Assistant over MQTT with discovery --
 // what the ha-wheresthebus integration used to poll for itself. Blank host
 // turns it off.

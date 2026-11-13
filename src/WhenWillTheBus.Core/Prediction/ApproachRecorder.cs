@@ -56,6 +56,32 @@ public sealed class ApproachRecorder
     private double? _lastSeen;
     private double? _seenBefore;
 
+    private readonly List<(DateTimeOffset When, TrafficReading Reading)> _traffic = [];
+
+    /// <summary>When traffic was last asked about, so it is asked at a steady rate.</summary>
+    public DateTimeOffset? TrafficAskedAt => _traffic.Count == 0 ? null : _traffic[^1].When;
+
+    /// <summary>Keep one traffic answer for this run. Ignored once the bus has arrived.</summary>
+    public void AddTraffic(DateTimeOffset when, TrafficReading reading)
+    {
+        if (!Arrived)
+        {
+            _traffic.Add((when, reading));
+        }
+    }
+
+    /// <summary>The traffic answers, timed back from the arrival like the track.</summary>
+    public IReadOnlyList<TrafficSample> FinishTraffic(DateTimeOffset arrival) =>
+        _traffic
+            .Where(item => item.When <= arrival)
+            .Select(item => new TrafficSample(
+                (int)(arrival - item.When).TotalSeconds,
+                item.Reading.TravelSeconds,
+                item.Reading.NoTrafficSeconds,
+                item.Reading.DelaySeconds,
+                Math.Round(item.Reading.Miles, 2)))
+            .ToList();
+
     /// <summary>Fold one reading into the approach.</summary>
     /// <param name="distanceMiles">Drives the rungs and decides arrival.</param>
     /// <param name="position">What the route match reads back later.</param>

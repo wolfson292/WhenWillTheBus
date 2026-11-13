@@ -696,6 +696,129 @@ public sealed class PredictionEngine(LocalClock clock)
             crossed.AddSeconds(kept[^1]));
     }
 
+    /// <summary>
+    /// The way the bus will most likely drive from here to the rider's stop:
+    /// the rest of the most recent past journey that passed this spot going
+    /// this way, starting from the bus and ending at the stop. Null when there
+    /// is no run being watched, no current fix, no heading yet, or no past
+    /// journey that came this way.
+    /// </summary>
+    /// <remarks>
+    /// For asking a traffic service about the bus's OWN route. Left to itself
+    /// a router sends a car the fastest way, and a school bus goes round the
+    /// estate collecting children; the traffic on a road it never takes says
+    /// nothing about it. Matched exactly as the route estimate matches, with a
+    /// heading, so a bus heading away to its layover is not handed the final
+    /// approach.
+    /// </remarks>
+    public (Run Run, IReadOnlyList<GeoPoint> Points)? RouteAhead(Student student, DateTimeOffset now)
+    {
+        RiderInfo? info = _latest.GetValueOrDefault(student.ChildId);
+        if (info?.Bus is not GeoPoint bus || info.Status != BusStatusKind.Current || student.Stop is not GeoPoint stop)
+        {
+            return null;
+        }
+
+        foreach (Run run in (ReadOnlySpan<Run>)[Run.Am, Run.Pm])
+        {
+            if (!IsWatching(student, run, now)
+                || !_approach.TryGetValue(new RunKey(student.ChildId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+                || journey.Arrived
+                || journey.Track.Count == 0)
+            {
+                continue;
+            }
+
+            List<GeoPoint> sofar = journey.Track.Select(point => new GeoPoint(point.Latitude, point.Longitude)).ToList();
+            sofar.Add(bus);
+            if (Geo.HeadingOf(sofar) is not double heading)
+            {
+                return null;
+            }
+
+            int elapsed = (int)(now - journey.Track[0].When).TotalSeconds;
+            foreach (RunArrival past in ArrivalsFor(student.ChildId)
+                .Where(past => past.Run == run && !past.Substitute && past.Track.Count >= 2)
+                .OrderByDescending(past => past.Arrival))
+            {
+                int? left = RouteMatcher.NearestRemaining(
+                    past.Track, bus.Latitude, bus.Longitude, elapsed, RouteMatcher.MatchRadiusMiles, heading);
+                if (left is null)
+                {
+                    continue;
+                }
+
+                IEnumerable<GeoPoint> rest = past.Track
+                    .Where(point => point.SecondsBeforeArrival < left.Value)
+                    .Select(point => point.Position);
+                List<GeoPoint> route = Thin([bus, .. rest, stop], Tuning.TrafficPointSpacingMiles, Tuning.TrafficPointLimit);
+                return route.Count >= 2 ? (run, route) : null;
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
+    /// <summary>Keep one traffic answer against today's run of this rider, if one is being watched.</summary>
+    public bool RecordTraffic(long childId, Run run, DateTimeOffset when, TrafficReading reading)
+    {
+        if (!_approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(when)), out ApproachRecorder? journey)
+            || journey.Arrived)
+        {
+            return false;
+        }
+
+        journey.AddTraffic(when, reading);
+        return true;
+    }
+
+    /// <summary>When traffic was last asked about for today's run, if ever.</summary>
+    public DateTimeOffset? TrafficAskedAt(long childId, Run run, DateTimeOffset now) =>
+        _approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+            ? journey.TrafficAskedAt
+            : null;
+
+    /// <summary>
+    /// Drop points closer than <paramref name="spacing"/> to the last one kept
+    /// -- a bus waiting at a stop leaves a pile of them -- then every other
+    /// point until there are no more than <paramref name="limit"/>. The first
+    /// and last always stay: they are the bus and the stop.
+    /// </summary>
+    public static List<GeoPoint> Thin(IReadOnlyList<GeoPoint> points, double spacing, int limit)
+    {
+        if (points.Count <= 2)
+        {
+            return [.. points];
+        }
+
+        List<GeoPoint> kept = [points[0]];
+        for (int index = 1; index < points.Count - 1; index++)
+        {
+            if (Geo.DistanceMiles(kept[^1].Latitude, kept[^1].Longitude, points[index].Latitude, points[index].Longitude) >= spacing)
+            {
+                kept.Add(points[index]);
+            }
+        }
+
+        GeoPoint last = points[^1];
+        if (kept.Count > 1
+            && Geo.DistanceMiles(kept[^1].Latitude, kept[^1].Longitude, last.Latitude, last.Longitude) < spacing)
+        {
+            kept.RemoveAt(kept.Count - 1);
+        }
+
+        kept.Add(last);
+
+        while (kept.Count > limit)
+        {
+            kept = kept.Where((_, index) => index == 0 || index == kept.Count - 1 || index % 2 == 0).ToList();
+        }
+
+        return kept;
+    }
+
     /// <summary>Whether today's approach was last seen getting nearer the stop.</summary>
     private bool ClosingIn(long childId, Run run, DateTimeOffset now) =>
         _approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
@@ -1010,6 +1133,7 @@ public sealed class PredictionEngine(LocalClock clock)
                 Substitute = student.SubstituteBus is not null,
                 Legs = legs,
                 Track = track,
+                Traffic = approach.FinishTraffic(pending.When),
                 Recedes = recedes,
                 Stale = stale,
                 Boarded = BoardingFor(student, key.Run, key.Day),
@@ -1075,6 +1199,7 @@ public sealed class PredictionEngine(LocalClock clock)
                 Road = winner.RoadConfidence is null ? loser.Road : winner.Road,
                 RoadConfidence = winner.RoadConfidence ?? loser.RoadConfidence,
                 Review = winner.Review ?? loser.Review,
+                Traffic = winner.Traffic.Count > 0 ? winner.Traffic : loser.Traffic,
             };
         }
 

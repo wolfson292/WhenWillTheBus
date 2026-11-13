@@ -192,6 +192,25 @@ public static class HistoryStore
             }
 
             writer.WriteEndArray();
+
+            // Only where there is some: most runs, and every run without a key, have none.
+            if (arrival.Traffic.Count > 0)
+            {
+                writer.WriteStartArray("traffic");
+                foreach (TrafficSample sample in arrival.Traffic)
+                {
+                    writer.WriteStartArray();
+                    writer.WriteNumberValue(sample.SecondsBeforeArrival);
+                    writer.WriteNumberValue(sample.TravelSeconds);
+                    writer.WriteNumberValue(sample.NoTrafficSeconds);
+                    writer.WriteNumberValue(sample.DelaySeconds);
+                    writer.WriteNumberValue(Math.Round(sample.Miles, 2));
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndArray();
+            }
+
             CleanupFields.Write(writer, arrival);
             writer.WriteEndObject();
         }
@@ -256,6 +275,17 @@ public static class HistoryStore
                 }
             }
 
+            List<TrafficSample> traffic = [];
+            foreach (JsonElement sample in item.Array("traffic"))
+            {
+                if (sample.ValueKind == JsonValueKind.Array && sample.GetArrayLength() >= 5)
+                {
+                    JsonElement[] parts = sample.EnumerateArray().ToArray();
+                    traffic.Add(new TrafficSample(
+                        parts[0].GetInt32(), parts[1].GetInt32(), parts[2].GetInt32(), parts[3].GetInt32(), parts[4].GetDouble()));
+                }
+            }
+
             arrivals.Add(CleanupFields.Read(item, new RunArrival
             {
                 Run = string.Equals(item.String("run"), "pm", StringComparison.OrdinalIgnoreCase) ? Run.Pm : Run.Am,
@@ -264,6 +294,7 @@ public static class HistoryStore
                 Substitute = item.Bool("substitute"),
                 Legs = legs,
                 Track = track,
+                Traffic = traffic,
                 Recedes = (int)(item.Long("recedes") ?? 0),
                 Stale = (int)(item.Long("stale") ?? 0),
                 Replayed = item.Bool("replayed"),

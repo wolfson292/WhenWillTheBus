@@ -158,6 +158,9 @@ TRAVEL_BLOCK = """
       # roads server, live traffic from TomTom for one trip when it is asked.
       WWTB_Travel__RoadsUrl: ${ROADS_URL}
       WWTB_Travel__TomTomApiKey: ${TOMTOM_API_KEY}
+      # Live traffic along the bus's route, recorded during each run, from
+      # Apple Maps: the Maps key's id; its .p8 goes in secrets/ as MapsKey.p8.
+      WWTB_Travel__AppleMapsKeyId: ${APPLE_MAPS_KEY_ID}
 """
 
 MQTT_BLOCK = """
@@ -285,6 +288,20 @@ if os.environ.get("SET_TRAVEL") == "1":
     if "TOMTOM_API_KEY" not in by_name:
         env.append({"name": "TOMTOM_API_KEY", "value": ""})
         print("==> Add TOMTOM_API_KEY in Portainer (Stacks -> whenwillthebus -> Environment) for live traffic")
+
+    # Added on its own, for a stack that had the travel block before Apple Maps.
+    if "WWTB_Travel__AppleMapsKeyId" not in content:
+        anchor = "      WWTB_Travel__TomTomApiKey: ${TOMTOM_API_KEY}\n"
+        if anchor not in content:
+            sys.exit("error: cannot find where to add the Apple Maps key id in the stack file")
+        content = content.replace(
+            anchor, anchor + "      WWTB_Travel__AppleMapsKeyId: ${APPLE_MAPS_KEY_ID}\n", 1)
+        print("==> Adding the Apple Maps key id to the stack file")
+
+    if "APPLE_MAPS_KEY_ID" not in by_name:
+        env.append({"name": "APPLE_MAPS_KEY_ID", "value": os.environ.get("APPLE_MAPS_KEY_ID", "")})
+        if not os.environ.get("APPLE_MAPS_KEY_ID"):
+            print("==> Set APPLE_MAPS_KEY_ID in Portainer, and put MapsKey.p8 in secrets/, for live traffic")
 
 if os.environ.get("SET_MQTT") == "1":
     if "WWTB_HomeAssistant__Host" not in content:

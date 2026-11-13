@@ -11,6 +11,7 @@ using WhenWillTheBus.Server.Devices;
 using WhenWillTheBus.Server.Media;
 using WhenWillTheBus.Server.HomeAssistant;
 using WhenWillTheBus.Server.LiveActivity;
+using WhenWillTheBus.Server.Travel;
 
 namespace WhenWillTheBus.Server.Monitoring;
 
@@ -34,6 +35,7 @@ public sealed class BusMonitor(
     LiveActivityPublisher publisher,
     HomeAssistantPublisher homeAssistant,
     RunAlerter alerter,
+    TrafficRecorder traffic,
     DeviceRegistry registry,
     ClientRegistry clients,
     RequestLog requests,
@@ -216,6 +218,10 @@ public sealed class BusMonitor(
                 _lastServerTime[student.ChildId] = info.ServerTime;
 
                 engine.Observe(student, info, now);
+
+                // Nothing without a key, and nothing it says changes the
+                // estimate yet; it swallows its own failures.
+                await traffic.RecordAsync(student, now, token).ConfigureAwait(false);
             }
 
             ArrivalPrediction? prediction = engine.PredictNextArrival(student, now);

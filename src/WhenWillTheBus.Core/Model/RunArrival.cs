@@ -102,6 +102,13 @@ public sealed record RunArrival
     /// </summary>
     public double? RoadConfidence { get; init; }
 
+    /// <summary>
+    /// What Apple Maps said the rest of the route would take, asked along the way.
+    /// Recorded, never yet used: the estimate only learns from it once a
+    /// backtest says it helps. Empty where there was no key.
+    /// </summary>
+    public IReadOnlyList<TrafficSample> Traffic { get; init; } = [];
+
     /// <summary>What the run turned out to be, once reviewed.</summary>
     public RunReview? Review { get; init; }
 

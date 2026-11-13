@@ -17,6 +17,26 @@ public sealed class TravelOptions
     /// <summary>The household's OSRM, for empty-road times and as the fallback.</summary>
     public string? RoadsUrl { get; set; }
 
+    /// <summary>
+    /// The Apple Maps key's 10-character id, from Certificates, Identifiers &amp;
+    /// Profiles &gt; Keys. With <see cref="AppleMapsTeamId"/> and the key file,
+    /// turns on live traffic from Apple Maps. Not a secret; the .p8 is.
+    /// </summary>
+    public string? AppleMapsKeyId { get; set; }
+
+    /// <summary>The Apple Developer team that owns the Maps key.</summary>
+    public string? AppleMapsTeamId { get; set; }
+
+    /// <summary>Where the Maps .p8 is mounted. A SECRET: never baked into the image.</summary>
+    public string AppleMapsKeyPath { get; set; } = "/run/secrets/MapsKey.p8";
+
+    /// <summary>
+    /// The most traffic calls the worker makes on its own in one day: well
+    /// under Apple's 25,000 a day for the team, so the recording can never eat
+    /// the allowance the rest of the team draws on.
+    /// </summary>
+    public int TrafficDailyLimit { get; set; } = 3000;
+
     /// <summary>How early to be at the stop before the bus is due.</summary>
     public TimeSpan Margin { get; set; } = TimeSpan.FromMinutes(2);
 }

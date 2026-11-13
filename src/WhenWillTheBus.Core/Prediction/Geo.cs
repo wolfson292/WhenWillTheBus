@@ -20,6 +20,21 @@ public readonly record struct TrackPoint(int SecondsBeforeArrival, double Latitu
 }
 
 /// <summary>
+/// One answer from a live traffic service about the rest of a run: from where
+/// the bus was to the rider's stop, along the route it usually drives.
+/// </summary>
+/// <param name="SecondsBeforeArrival">When it was asked, counted back from the real arrival.</param>
+/// <param name="TravelSeconds">The drive with today's traffic.</param>
+/// <param name="NoTrafficSeconds">The same drive on empty roads.</param>
+/// <param name="DelaySeconds">What the service itself put down to traffic.</param>
+/// <param name="Miles">How long the route it drove was, to catch one it did not follow.</param>
+public readonly record struct TrafficSample(
+    int SecondsBeforeArrival, int TravelSeconds, int NoTrafficSeconds, int DelaySeconds, double Miles);
+
+/// <summary>A traffic answer as it comes in, before the run's arrival is known.</summary>
+public readonly record struct TrafficReading(int TravelSeconds, int NoTrafficSeconds, int DelaySeconds, double Miles);
+
+/// <summary>
 /// Spherical geometry, and the two measurements the route matcher is built on:
 /// which way something is travelling, and how far it lies from a segment of a
 /// journey somebody already drove.

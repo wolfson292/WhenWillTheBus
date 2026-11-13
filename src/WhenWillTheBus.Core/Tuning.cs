@@ -115,6 +115,30 @@ public static class Tuning
     /// <summary>How long before the bus is due the "time to go" alert is sent.</summary>
     public static readonly TimeSpan FinalAlertLead = TimeSpan.FromMinutes(5);
 
+    /// <summary>How often to ask a traffic service about the rest of a run being watched.</summary>
+    /// <remarks>
+    /// About 80 a school day at once a minute -- a morning window of twenty
+    /// minutes and an afternoon of an hour; see TrafficLegs for the calls each costs.
+    /// </remarks>
+    public static readonly TimeSpan TrafficEvery = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// The closest two points sent to a traffic service may be. A bus waiting
+    /// at a stop leaves a pile of fixes that only confuse a route reconstruction.
+    /// </summary>
+    public const double TrafficPointSpacingMiles = 0.05;
+
+    /// <summary>The most points of route sent to a traffic service at once.</summary>
+    public const int TrafficPointLimit = 150;
+
+    /// <summary>
+    /// How many legs the route ahead is cut into for a service that takes no
+    /// route of its own, so each leg is short enough that its fastest way is
+    /// the bus's road. Six a minute for about 80 minutes a day is under 500
+    /// calls, against Apple's 25,000.
+    /// </summary>
+    public const int TrafficLegs = 6;
+
     /// <summary>
     /// How long the bus must stand still before it counts as parked rather than
     /// stopped. Longer than a red light or a stop for another child, short
