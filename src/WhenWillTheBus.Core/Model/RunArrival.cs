@@ -87,6 +87,12 @@ public sealed record RunArrival
     public IReadOnlyList<AccuracyPoint> Accuracy { get; init; } = [];
 
     /// <summary>
+    /// Whether <see cref="Accuracy"/> was rebuilt afterwards from the track
+    /// (<see cref="AccuracyReplay"/>) rather than recorded from what was shown.
+    /// </summary>
+    public bool AccuracyRebuilt { get; init; }
+
+    /// <summary>
     /// How wrong the LAST estimate before arrival was, in seconds. Positive
     /// means late.
     /// </summary>

@@ -141,6 +141,7 @@ public static class HistoryImport
             ErrorAtFiveMinutes = (int?)arrival.Long("error_5min"),
             ErrorAtArrival = (int?)arrival.Long("error_final"),
             Accuracy = AccuracyFields.Read(arrival),
+            AccuracyRebuilt = AccuracyFields.Rebuilt(arrival),
         });
     }
 

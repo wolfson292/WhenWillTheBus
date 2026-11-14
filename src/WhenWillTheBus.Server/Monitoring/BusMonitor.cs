@@ -140,6 +140,14 @@ public sealed class BusMonitor(
             }
 
             logger.LogInformation("Loaded history for {Count} rider(s)", stored.Count);
+
+            // Runs from before the minute-by-minute record, filled in from their tracks once.
+            int rebuilt = engine.RebuildAccuracy();
+            if (rebuilt > 0)
+            {
+                logger.LogInformation("Rebuilt the accuracy graph for {Count} past run(s)", rebuilt);
+                await SaveHistoryAsync(token, "rebuilt accuracy").ConfigureAwait(false);
+            }
         }
         catch (Exception error) when (error is InvalidDataException or IOException)
         {

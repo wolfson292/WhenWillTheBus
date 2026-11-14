@@ -317,6 +317,7 @@ public static class HistoryStore
                 ErrorAtFiveMinutes = (int?)item.Long("error_5min"),
                 ErrorAtArrival = (int?)item.Long("error_final"),
                 Accuracy = AccuracyFields.Read(item),
+                AccuracyRebuilt = AccuracyFields.Rebuilt(item),
             }));
         }
 

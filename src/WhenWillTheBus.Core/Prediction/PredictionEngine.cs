@@ -118,6 +118,38 @@ public sealed class PredictionEngine(LocalClock clock)
         _arrivals[childId] = TrimPerRun(merged);
     }
 
+    /// <summary>
+    /// Give every past run with a track but no minute-by-minute error one
+    /// rebuilt from that track. Returns how many were filled in, so the caller
+    /// knows whether there is anything to save.
+    /// </summary>
+    public int RebuildAccuracy()
+    {
+        int filled = 0;
+        foreach ((long childId, List<RunArrival> arrivals) in _arrivals.ToList())
+        {
+            List<RunArrival> rebuilt = [.. arrivals.Select(arrival =>
+            {
+                if (arrival.Accuracy.Count > 0 || arrival.Track.Count < 2)
+                {
+                    return arrival;
+                }
+
+                IReadOnlyList<AccuracyPoint> points = AccuracyReplay.Rebuild(arrival, arrivals, Clock);
+                if (points.Count == 0)
+                {
+                    return arrival;
+                }
+
+                filled++;
+                return arrival with { Accuracy = points, AccuracyRebuilt = true };
+            })];
+            _arrivals[childId] = rebuilt;
+        }
+
+        return filled;
+    }
+
     // ---------------------------------------------------------------- reading
 
     /// <summary>Fold one live reading into whichever run is currently being watched.</summary>
@@ -563,6 +595,10 @@ public sealed class PredictionEngine(LocalClock clock)
 
         return points;
     }
+
+    /// <summary>A run's accuracy if it was recorded live; a rebuilt one always gives way.</summary>
+    private static IReadOnlyList<AccuracyPoint>? Recorded(RunArrival arrival) =>
+        arrival.Accuracy.Count > 0 && !arrival.AccuracyRebuilt ? arrival.Accuracy : null;
 
     private readonly record struct RouteEstimate(
         DateTimeOffset Arrival, int Seen, DateTimeOffset Earliest, DateTimeOffset Latest);
@@ -1247,7 +1283,9 @@ public sealed class PredictionEngine(LocalClock clock)
                 RoadConfidence = winner.RoadConfidence ?? loser.RoadConfidence,
                 Review = winner.Review ?? loser.Review,
                 Traffic = winner.Traffic.Count > 0 ? winner.Traffic : loser.Traffic,
-                Accuracy = winner.Accuracy.Count > 0 ? winner.Accuracy : loser.Accuracy,
+                Accuracy = Recorded(winner) ?? Recorded(loser) ?? (winner.Accuracy.Count > 0 ? winner.Accuracy : loser.Accuracy),
+                AccuracyRebuilt = (Recorded(winner) ?? Recorded(loser)) is null
+                    && (winner.Accuracy.Count > 0 ? winner.AccuracyRebuilt : loser.AccuracyRebuilt),
                 ErrorAtFiveMinutes = winner.ErrorAtFiveMinutes ?? loser.ErrorAtFiveMinutes,
                 ErrorAtArrival = winner.ErrorAtArrival ?? loser.ErrorAtArrival,
             };

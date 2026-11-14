@@ -55,6 +55,11 @@ public static class AccuracyChart
         double widest = Math.Max(
             rows.Count > 0 ? rows.Max(row => Math.Max(Math.Abs(row.LowSeconds), Math.Abs(row.HighSeconds))) : 0,
             own.Count > 0 ? own.Max(point => Math.Abs(point.ErrorSeconds)) : 0);
+        if (own.Count > 0)
+        {
+            widest = Math.Max(widest, Math.Max(Math.Abs(day!.ErrorAtFiveMinutes ?? 0), Math.Abs(day.ErrorAtArrival ?? 0)));
+        }
+
         double reach = Math.Max(2, Math.Ceiling(widest / 60.0));
         int step = reach > 6 ? (int)Math.Ceiling(reach / 3) : reach > 3 ? 2 : 1;
         reach = Math.Ceiling(reach / step) * step;
@@ -65,7 +70,7 @@ public static class AccuracyChart
 
         string count = day is not null
             ? $"arrived {Escape(arrivedAt ?? day.Arrival.ToString("HH:mm", CultureInfo.InvariantCulture))}"
-            : $"{rows.Max(row => row.Runs)} run(s)";
+            : Runs(arrivals, run, rows);
         StringBuilder svg = new();
         svg.Append(CultureInfo.InvariantCulture, $"""
             <figure class="chart"><figcaption>{title} <span class="dim">· {count}</span></figcaption>
@@ -103,8 +108,18 @@ public static class AccuracyChart
 
         if (own.Count > 0)
         {
+            // What the phone actually showed, where it was recorded: the truth the line is checked against.
+            foreach ((int minutes, int? error) in new[] { (5, day!.ErrorAtFiveMinutes), (0, day.ErrorAtArrival) })
+            {
+                if (error is int seen && Math.Abs(seen) <= reach * 60)
+                {
+                    svg.Append(CultureInfo.InvariantCulture,
+                        $"""<circle class="rec" cx="{P(X(minutes))}" cy="{P(Y(seen))}" r="4"><title>Phone showed {Signed(seen)}</title></circle>""");
+                }
+            }
+
             svg.Append(CultureInfo.InvariantCulture,
-                $"""<polyline class="day" points="{string.Join(' ', own.Select(point => $"{P(X(point.MinutesOut))},{P(Y(point.ErrorSeconds))}"))}"/>""");
+                $"""<polyline class="day{(day!.AccuracyRebuilt ? " rebuilt" : string.Empty)}" points="{string.Join(' ', own.Select(point => $"{P(X(point.MinutesOut))},{P(Y(point.ErrorSeconds))}"))}"/>""");
         }
 
         svg.Append("</svg>");
@@ -118,17 +133,39 @@ public static class AccuracyChart
         if (day is not null)
         {
             AccuracyPoint? five = day.Accuracy.Cast<AccuracyPoint?>().FirstOrDefault(point => point!.Value.MinutesOut == 5);
-            string that = five is AccuracyPoint at ? $"Five minutes out it was {Signed(at.ErrorSeconds)}" : "It had no estimate five minutes out";
+            string that = (day.ErrorAtFiveMinutes, five) switch
+            {
+                (int seen, AccuracyPoint line) when day.AccuracyRebuilt && Math.Abs(seen - line.ErrorSeconds) > 60 =>
+                    $"Five minutes out the phone showed {Signed(seen)} (the rebuilt line says {Signed(line.ErrorSeconds)})",
+                (int seen, _) => $"Five minutes out the phone showed {Signed(seen)}",
+                (null, AccuracyPoint line) => $"Five minutes out it was {Signed(line.ErrorSeconds)}",
+                _ => "It had no estimate five minutes out",
+            };
             string against = usual is AccuracyRow normal
                 ? $"; usually {(normal.TypicalSeconds / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min off."
                 : ".";
-            return $"Bright line: this run. Faded: every run. {that}{against}";
+            string how = day.AccuracyRebuilt
+                ? " Dashed: rebuilt afterwards from the bus's track and the runs before it, not recorded from what the phone showed."
+                : string.Empty;
+            string dots = day.ErrorAtFiveMinutes is not null || day.ErrorAtArrival is not null
+                ? " Dots: what the phone actually showed."
+                : string.Empty;
+            return $"Bright line: this run. Faded: every run.{dots} {that}{against}{how}";
         }
 
         return usual is AccuracyRow row
             ? $"Line: the usual error. Five minutes out: typically {(row.TypicalSeconds / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min off; "
               + $"8 runs in 10 between {Signed(row.LowSeconds)} and {Signed(row.HighSeconds)}."
             : "Line: the usual error. Shaded: where 8 runs in 10 fell.";
+    }
+
+    /// <summary>How many runs the band is drawn from, and how many of those were rebuilt.</summary>
+    private static string Runs(IReadOnlyList<RunArrival> arrivals, Run run, IReadOnlyList<AccuracyRow> rows)
+    {
+        int rebuilt = arrivals.Count(arrival => arrival.Run == run && !arrival.Substitute
+            && arrival.Accuracy.Count > 0 && arrival.AccuracyRebuilt);
+        string total = $"{rows.Max(row => row.Runs)} run(s)";
+        return rebuilt == 0 ? total : $"{total}, {rebuilt} rebuilt from their tracks";
     }
 
     private static string Signed(int seconds) =>

@@ -24,6 +24,13 @@ public static class AccuracyCurve
     public const int MinRuns = 2;
 
     /// <summary>
+    /// ...and at least this share of the runs the curve is drawn from, so its
+    /// far end is not two or three odd days: a morning parked forty minutes
+    /// out drew a line thirty minutes wrong where nobody else was watched.
+    /// </summary>
+    public const double MinShare = 0.3;
+
+    /// <summary>
     /// One row per minute from the furthest out that enough runs reach down to
     /// 0, oldest minute first. Substitute buses are left out: their time is
     /// their own and the estimate is not expected to know it.
@@ -44,10 +51,12 @@ public static class AccuracyCurve
             }
         }
 
+        int most = byMinute.Count == 0 ? 0 : byMinute.Values.Max(errors => errors.Count);
+        int needed = Math.Max(MinRuns, (int)Math.Ceiling(MinShare * most));
         List<AccuracyRow> rows = [];
         foreach ((int minutes, List<int> errors) in byMinute.OrderByDescending(pair => pair.Key))
         {
-            if (errors.Count < MinRuns)
+            if (errors.Count < needed)
             {
                 continue;
             }

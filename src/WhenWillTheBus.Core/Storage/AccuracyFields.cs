@@ -31,7 +31,13 @@ public static class AccuracyFields
         }
 
         writer.WriteEndArray();
+        if (arrival.AccuracyRebuilt)
+        {
+            writer.WriteBoolean("accuracy_rebuilt", true);
+        }
     }
+
+    public static bool Rebuilt(JsonElement item) => item.Bool("accuracy_rebuilt");
 
     public static IReadOnlyList<AccuracyPoint> Read(JsonElement item) =>
         [.. item.Array("accuracy")

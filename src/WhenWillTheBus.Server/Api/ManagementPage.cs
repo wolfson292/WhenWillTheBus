@@ -435,7 +435,8 @@ public static class ManagementPage
             return """<span class="id">—</span>""";
         }
 
-        string graph = arrival.Accuracy.Count > 0 ? " ·&nbsp;graph" : string.Empty;
+        string graph = arrival.Accuracy.Count == 0 ? string.Empty
+            : arrival.AccuracyRebuilt ? " ·&nbsp;graph (rebuilt)" : " ·&nbsp;graph";
         return arrival.ErrorAtFiveMinutes switch
         {
             null => $"""<span class="id">not scored{graph}</span>""",
@@ -539,6 +540,8 @@ public static class ManagementPage
         .chart .behind { opacity: .45; }
         .chart .mid.behind { stroke-width: 1.5; }
         .chart .day { fill: none; stroke: #e0a020; stroke-width: 2.5; stroke-linejoin: round; }
+        .chart .day.rebuilt { stroke-dasharray: 6 4; }
+        .chart .rec { fill: #e0a020; stroke: var(--card); stroke-width: 1.5; }
         tr.chosen td { background: var(--tag); }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th { text-align: left; font-weight: 500; color: var(--dim); font-size: 12px;
