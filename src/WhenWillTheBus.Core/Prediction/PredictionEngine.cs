@@ -130,13 +130,15 @@ public sealed class PredictionEngine(LocalClock clock)
         {
             List<RunArrival> rebuilt = [.. arrivals.Select(arrival =>
             {
-                if (arrival.Accuracy.Count > 0 || arrival.Track.Count < 2)
+                // A rebuilt curve is redone every start, so a better replay reaches
+                // the runs already rebuilt by an older one; a recorded one never is.
+                if ((arrival.Accuracy.Count > 0 && !arrival.AccuracyRebuilt) || arrival.Track.Count < 2)
                 {
                     return arrival;
                 }
 
                 IReadOnlyList<AccuracyPoint> points = AccuracyReplay.Rebuild(arrival, arrivals, Clock);
-                if (points.Count == 0)
+                if (points.Count == 0 || points.SequenceEqual(arrival.Accuracy))
                 {
                     return arrival;
                 }
