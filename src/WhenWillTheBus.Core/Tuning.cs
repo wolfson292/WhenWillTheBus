@@ -197,17 +197,34 @@ public static class Tuning
     public const double ParkedBeyondMiles = 1.0;
 
     /// <summary>
-    /// How far a new estimate must move before the published one follows it,
-    /// used ONLY when there is no band to judge against.
+    /// How far a new estimate may say EARLIER before the published one follows
+    /// it. See <see cref="ArrivalHoldLater"/>.
+    /// </summary>
+    public static readonly TimeSpan ArrivalHoldEarlier = TimeSpan.FromSeconds(45);
+
+    /// <summary>
+    /// How far a new estimate may say LATER before the published one follows
+    /// it. Wider than <see cref="ArrivalHoldEarlier"/> because a late number is
+    /// the costly one, and is not to be reached for on one poll.
     /// </summary>
     /// <remarks>
     /// The route match is accurate and noisy at once: measured on 16 Sep the
     /// target swung across twelve minutes (17:18–17:30), changing every 30–60
     /// seconds, while the bus arrived within a minute of where the median had
     /// sat the whole time. Publishing every wobble made the display jitter and
-    /// drove 25 notification pushes in 20 minutes.
+    /// drove 25 notification pushes in 20 minutes -- hence a hold at all.
+    ///
+    /// It used to hold for as long as the number stayed inside the band, and
+    /// on this route the band is wide: replayed over 58 runs, 26 of the 30
+    /// readings more than three minutes off at 15, 10, 5 or 3 minutes out were
+    /// a number held long after the estimate had moved. On 13 Nov the morning
+    /// phone showed 8.2 minutes late five minutes out while the route said
+    /// 1.7. Holding only within 45 s earlier and 90 s later, and still only
+    /// inside the band, took those readings from 30 to 21, the late ones from
+    /// 26 to 10, the typical error from 0.90 to 0.73 minutes, at 3.8 changes of
+    /// the shown time in the last 20 minutes against 2.6.
     /// </remarks>
-    public static readonly TimeSpan ArrivalHysteresis = TimeSpan.FromSeconds(120);
+    public static readonly TimeSpan ArrivalHoldLater = TimeSpan.FromSeconds(90);
 
     /// <summary>
     /// How long the last route estimate stands in when the route match drops

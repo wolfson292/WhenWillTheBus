@@ -32,12 +32,37 @@ public static class AccuracyReplay
     /// <summary>One poll's estimate, as error against the real arrival, with its range. Seconds.</summary>
     private readonly record struct Estimate(int Error, int? Low, int? High);
 
+    /// <summary>One replayed poll: which basis answered, what it said, and what was shown.</summary>
+    /// <param name="SecondsBefore">When, counted back from the real arrival.</param>
+    /// <param name="Basis">parked, route, bridged, rung or clock.</param>
+    /// <param name="Said">That basis's error, seconds; positive is late.</param>
+    /// <param name="Shown">What was showing after the hold, seconds.</param>
+    /// <param name="Miles">Straight-line distance from the stop.</param>
+    public readonly record struct Poll(int SecondsBefore, string Basis, int Said, int Shown, double Miles);
+
     /// <param name="asBefore">
     /// Replay the estimate as it was before 14 Nov, with no bridging of a
     /// route dropout, to measure what that changed.
     /// </param>
     public static IReadOnlyList<AccuracyPoint> Rebuild(
         RunArrival run, IEnumerable<RunArrival> history, LocalClock clock, bool asBefore = false)
+    {
+        List<Poll> shown = Trace(run, history, clock, asBefore);
+        List<AccuracyPoint> points = [];
+        for (int minutes = Tuning.AccuracyMinutes; minutes >= 0; minutes--)
+        {
+            int last = shown.FindLastIndex(poll => poll.SecondsBefore >= minutes * 60);
+            if (last >= 0)
+            {
+                points.Add(new AccuracyPoint(minutes, shown[last].Shown));
+            }
+        }
+
+        return points;
+    }
+
+    /// <summary>Every poll of the replay, oldest first: for finding where and why the estimate went wrong.</summary>
+    public static List<Poll> Trace(RunArrival run, IEnumerable<RunArrival> history, LocalClock clock, bool asBefore = false)
     {
         int bridge = asBefore ? 0 : (int)Tuning.RouteDropoutBridge.TotalSeconds;
         if (run.Track.Count < 2)
@@ -54,13 +79,14 @@ public static class AccuracyReplay
         Estimate? clockEstimate = ClockEstimate(run, earlier, clock);
 
         // What was showing after each poll, oldest first.
-        List<(int SecondsBefore, int Error)> shown = [];
+        List<Poll> shown = [];
         int? held = null;
         (int At, Estimate Estimate, double Miles)? lastRoute = null;
         TrackPoint stop = track[^1];
         for (int index = 0; index < track.Count; index++)
         {
             int at = track[index].SecondsBeforeArrival;
+            double miles = Geo.DistanceMiles(track[index].Latitude, track[index].Longitude, stop.Latitude, stop.Longitude);
 
             // 0. Parked short of the stop: the usual time, unless even the route
             //    from here says later -- PredictionEngine's rule 0, which comes
@@ -77,14 +103,14 @@ public static class AccuracyReplay
                 if (parked is Estimate stoodStill)
                 {
                     held = held is int shownBefore && CloseEnough(stoodStill, shownBefore) ? shownBefore : stoodStill.Error;
-                    shown.Add((at, held.Value));
+                    shown.Add(new Poll(at, "parked", stoodStill.Error, held.Value, miles));
                 }
 
                 continue;
             }
 
             Estimate? route = RouteEstimate(track, index, earlier);
-            double miles = Geo.DistanceMiles(track[index].Latitude, track[index].Longitude, stop.Latitude, stop.Longitude);
+            string basis = "route";
             if (route is Estimate matched)
             {
                 lastRoute = (at, matched, miles);
@@ -95,29 +121,22 @@ public static class AccuracyReplay
                 && miles <= then + Tuning.RouteDropoutDriftMiles)
             {
                 route = before;
+                basis = "bridged";
             }
 
-            Estimate? estimate = route ?? AnchorEstimate(run, earlier, at) ?? clockEstimate;
+            Estimate? anchor = route is null ? AnchorEstimate(run, earlier, at) : null;
+            Estimate? estimate = route ?? anchor ?? clockEstimate;
             if (estimate is not Estimate fresh)
             {
                 continue;
             }
 
+            basis = route is not null ? basis : anchor is not null ? "rung" : "clock";
             held = held is int standing && CloseEnough(fresh, standing) ? standing : fresh.Error;
-            shown.Add((at, held.Value));
+            shown.Add(new Poll(at, basis, fresh.Error, held.Value, miles));
         }
 
-        List<AccuracyPoint> points = [];
-        for (int minutes = Tuning.AccuracyMinutes; minutes >= 0; minutes--)
-        {
-            int last = shown.FindLastIndex(poll => poll.SecondsBefore >= minutes * 60);
-            if (last >= 0)
-            {
-                points.Add(new AccuracyPoint(minutes, shown[last].Error));
-            }
-        }
-
-        return points;
+        return shown;
     }
 
     /// <summary>
@@ -177,18 +196,8 @@ public static class AccuracyReplay
     }
 
     /// <summary><c>PredictionEngine.CloseEnough</c>: whether the number showing may stay.</summary>
-    private static bool CloseEnough(Estimate fresh, int held)
-    {
-        int drift = Math.Abs(fresh.Error - held);
-        if (drift <= Tuning.ArrivalHysteresisFloor.TotalSeconds)
-        {
-            return true;
-        }
-
-        return fresh.Low is int low && fresh.High is int high
-            ? low <= held && held <= high
-            : drift <= Tuning.ArrivalHysteresis.TotalSeconds;
-    }
+    private static bool CloseEnough(Estimate fresh, int held) =>
+        PredictionEngine.Holds(fresh.Error - held, fresh.Low - held, fresh.High - held);
 
     /// <summary><c>PredictionEngine.RouteArrival</c> from the fix at <paramref name="index"/>.</summary>
     private static Estimate? RouteEstimate(IReadOnlyList<TrackPoint> track, int index, List<RunArrival> earlier)

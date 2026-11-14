@@ -992,10 +992,12 @@ public sealed class PredictionEngine(LocalClock clock)
     /// Hold the published arrival still unless the estimate really moved.
     /// </summary>
     /// <remarks>
-    /// THE HOLD IS THE BAND, not a fixed two minutes. A flat tolerance is wrong
-    /// at both ends: far out it is narrower than the real uncertainty and
-    /// republishes noise, and ninety seconds from the stop it is WIDER than the
-    /// whole band, so the figure shown can sit outside the range shown beside it.
+    /// Held only while the new estimate is within <see cref="Tuning.ArrivalHoldEarlier"/>
+    /// earlier or <see cref="Tuning.ArrivalHoldLater"/> later, AND the held
+    /// figure is still inside the band: near the stop the band is narrower
+    /// than any flat tolerance, and the figure shown must not sit outside the
+    /// range shown beside it. The band alone held far too long on a route
+    /// whose band is wide; see <see cref="Tuning.ArrivalHoldLater"/>.
     ///
     /// The band is NOT shifted to match the held arrival. Dragging it to agree
     /// with a held number makes it say something that has not been measured —
@@ -1023,21 +1025,29 @@ public sealed class PredictionEngine(LocalClock clock)
         return prediction;
     }
 
-    /// <summary>Whether a held arrival still sits inside what is being claimed.</summary>
-    private static bool CloseEnough(ArrivalPrediction prediction, DateTimeOffset held)
+    /// <summary>Whether a held arrival is still close to the estimate and inside what is being claimed.</summary>
+    private static bool CloseEnough(ArrivalPrediction prediction, DateTimeOffset held) =>
+        Holds(
+            (int)(prediction.Arrival - held).TotalSeconds,
+            prediction.Earliest is DateTimeOffset earliest ? (int)(earliest - held).TotalSeconds : null,
+            prediction.Latest is DateTimeOffset latest ? (int)(latest - held).TotalSeconds : null);
+
+    /// <summary>
+    /// The hold, in seconds relative to the held figure: <paramref name="moved"/>
+    /// is the new estimate minus it, and the band's ends likewise. Shared with
+    /// <see cref="AccuracyReplay"/>, so the replay holds exactly as this does.
+    /// </summary>
+    public static bool Holds(int moved, int? earliest, int? latest)
     {
-        double drift = Math.Abs((prediction.Arrival - held).TotalSeconds);
-        if (drift <= Tuning.ArrivalHysteresisFloor.TotalSeconds)
+        if (Math.Abs(moved) <= Tuning.ArrivalHysteresisFloor.TotalSeconds)
         {
             return true;
         }
 
-        if (prediction.Earliest is null || prediction.Latest is null)
-        {
-            return drift <= Tuning.ArrivalHysteresis.TotalSeconds;
-        }
-
-        return prediction.Earliest <= held && held <= prediction.Latest;
+        bool near = moved < 0
+            ? -moved <= Tuning.ArrivalHoldEarlier.TotalSeconds
+            : moved <= Tuning.ArrivalHoldLater.TotalSeconds;
+        return near && (earliest is not int low || latest is not int high || (low <= 0 && 0 <= high));
     }
 
     // ------------------------------------------------------------- what we know
