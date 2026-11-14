@@ -205,6 +205,14 @@ public static class HistoryStore
                     writer.WriteNumberValue(sample.NoTrafficSeconds);
                     writer.WriteNumberValue(sample.DelaySeconds);
                     writer.WriteNumberValue(Math.Round(sample.Miles, 2));
+                    if (sample.Method != TrafficMethod.Unknown)
+                    {
+                        writer.WriteNumberValue(sample.Method);
+                        writer.WriteNumberValue(sample.Legs);
+                        writer.WriteNumberValue(sample.RouteFrom);
+                        writer.WriteNumberValue(sample.RouteLeft);
+                    }
+
                     writer.WriteEndArray();
                 }
 
@@ -281,8 +289,13 @@ public static class HistoryStore
                 if (sample.ValueKind == JsonValueKind.Array && sample.GetArrayLength() >= 5)
                 {
                     JsonElement[] parts = sample.EnumerateArray().ToArray();
+                    bool described = parts.Length >= 9;
                     traffic.Add(new TrafficSample(
-                        parts[0].GetInt32(), parts[1].GetInt32(), parts[2].GetInt32(), parts[3].GetInt32(), parts[4].GetDouble()));
+                        parts[0].GetInt32(), parts[1].GetInt32(), parts[2].GetInt32(), parts[3].GetInt32(), parts[4].GetDouble(),
+                        described ? parts[5].GetInt32() : TrafficMethod.Unknown,
+                        described ? parts[6].GetInt32() : 0,
+                        described ? parts[7].GetInt64() : 0,
+                        described ? parts[8].GetInt32() : 0));
                 }
             }
 

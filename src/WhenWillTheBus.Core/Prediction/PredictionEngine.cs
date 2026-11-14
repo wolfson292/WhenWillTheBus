@@ -710,8 +710,11 @@ public sealed class PredictionEngine(LocalClock clock)
     /// nothing about it. Matched exactly as the route estimate matches, with a
     /// heading, so a bus heading away to its layover is not handed the final
     /// approach.
+    ///
+    /// Also says which past run the route came from and what that run had
+    /// left from here, so its answer can be set against the same road driven.
     /// </remarks>
-    public (Run Run, IReadOnlyList<GeoPoint> Points)? RouteAhead(Student student, DateTimeOffset now)
+    public (Run Run, IReadOnlyList<GeoPoint> Points, DateTimeOffset RouteFrom, int RouteLeft)? RouteAhead(Student student, DateTimeOffset now)
     {
         RiderInfo? info = _latest.GetValueOrDefault(student.ChildId);
         if (info?.Bus is not GeoPoint bus || info.Status != BusStatusKind.Current || student.Stop is not GeoPoint stop)
@@ -752,7 +755,7 @@ public sealed class PredictionEngine(LocalClock clock)
                     .Where(point => point.SecondsBeforeArrival < left.Value)
                     .Select(point => point.Position);
                 List<GeoPoint> route = Thin([bus, .. rest, stop], Tuning.TrafficPointSpacingMiles, Tuning.TrafficPointLimit);
-                return route.Count >= 2 ? (run, route) : null;
+                return route.Count >= 2 ? (run, route, past.Arrival, left.Value) : null;
             }
 
             return null;
@@ -773,6 +776,12 @@ public sealed class PredictionEngine(LocalClock clock)
         journey.AddTraffic(when, reading);
         return true;
     }
+
+    /// <summary>The newest traffic answer for today's run, if any.</summary>
+    public (DateTimeOffset When, TrafficReading Reading)? LatestTraffic(long childId, Run run, DateTimeOffset now) =>
+        _approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+            ? journey.LatestTraffic
+            : null;
 
     /// <summary>When traffic was last asked about for today's run, if ever.</summary>
     public DateTimeOffset? TrafficAskedAt(long childId, Run run, DateTimeOffset now) =>

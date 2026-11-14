@@ -290,6 +290,20 @@ show. The worker has never pushed to a real device.
 - Adaptive scan polling; the 5-minute interval is known to be too slow around
   afternoon loading.
 
+**Recording, to be scored**
+
+- Live traffic from Apple Maps along the bus's own route, asked once a minute
+  during each run in legs of about 0.3 mile along a past run's track
+  (`TrafficRecorder`). Two ways of using it are written and tested but not
+  wired in (`TrafficEstimator`): Apple's time plus the stop overhead learned
+  from past runs, and the route estimate plus whatever Apple says is unusual
+  about today's traffic. Score them once there are about 15 runs of each kind
+  recorded from 16 Nov 2026; the ship gate is in `tools/Backtest`:
+
+  ```bash
+  dotnet run --project tools/Backtest -- ~/history-copy.json --earlier --traffic
+  ```
+
 **Tried and rejected**
 
 - The endogenous "pace ratio" for traffic, which the handoff designs.

@@ -35,7 +35,7 @@ public sealed class TrafficRecordingTests
         DateTimeOffset now = EngineFixtures.LocalAt(2026, 9, 17, 7, 50);
         EngineFixtures.SeenMoving(engine, 600, 2.0, now);
 
-        (Run run, IReadOnlyList<GeoPoint> route) = engine.RouteAhead(Rider, now)!.Value;
+        (Run run, IReadOnlyList<GeoPoint> route, _, _) = engine.RouteAhead(Rider, now)!.Value;
 
         Assert.Equal(Run.Am, run);
         Assert.Equal(EngineFixtures.WhereItWasWith(600), route[0]);
@@ -95,7 +95,11 @@ public sealed class TrafficRecordingTests
     {
         RunArrival run = EngineFixtures.PastMorning(EngineFixtures.LocalAt(2026, 9, 15, 8, 0)) with
         {
-            Traffic = [new TrafficSample(600, 660, 540, 120, 2.31), new TrafficSample(540, 590, 480, 110, 2.05)],
+            Traffic =
+            [
+                new TrafficSample(600, 660, 540, 120, 2.31),
+                new TrafficSample(540, 590, 480, 110, 2.05, TrafficMethod.Dense, 7, 1_762_900_000, 610),
+            ],
         };
 
         string json = HistoryStore.Serialise([new StoredRider { ChildId = 7, Arrivals = [run] }]);

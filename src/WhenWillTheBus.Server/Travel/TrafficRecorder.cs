@@ -44,7 +44,7 @@ public sealed class TrafficRecorder(
     public async Task RecordAsync(Student student, DateTimeOffset now, CancellationToken token)
     {
         if (!apple.Configured
-            || engine.RouteAhead(student, now) is not (Run run, IReadOnlyList<GeoPoint> route))
+            || engine.RouteAhead(student, now) is not (Run run, IReadOnlyList<GeoPoint> route, DateTimeOffset routeFrom, int routeLeft))
         {
             return;
         }
@@ -99,7 +99,18 @@ public sealed class TrafficRecorder(
             double miles = answers.Sum(answer => answer!.Value.Miles);
 
             engine.RecordTraffic(
-                student.ChildId, run, now, new TrafficReading(travel, still, Math.Max(0, travel - still), miles));
+                student.ChildId,
+                run,
+                now,
+                new TrafficReading(
+                    travel,
+                    still,
+                    Math.Max(0, travel - still),
+                    miles,
+                    TrafficMethod.Dense,
+                    legs.Count,
+                    routeFrom.ToUnixTimeSeconds(),
+                    routeLeft));
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException
             or InvalidOperationException or KeyNotFoundException or IOException or System.Security.Cryptography.CryptographicException)

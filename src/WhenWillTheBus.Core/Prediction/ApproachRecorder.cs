@@ -61,6 +61,9 @@ public sealed class ApproachRecorder
     /// <summary>When traffic was last asked about, so it is asked at a steady rate.</summary>
     public DateTimeOffset? TrafficAskedAt => _traffic.Count == 0 ? null : _traffic[^1].When;
 
+    /// <summary>The newest traffic answer for this run, if any.</summary>
+    public (DateTimeOffset When, TrafficReading Reading)? LatestTraffic => _traffic.Count == 0 ? null : _traffic[^1];
+
     /// <summary>Keep one traffic answer for this run. Ignored once the bus has arrived.</summary>
     public void AddTraffic(DateTimeOffset when, TrafficReading reading)
     {
@@ -79,7 +82,11 @@ public sealed class ApproachRecorder
                 item.Reading.TravelSeconds,
                 item.Reading.NoTrafficSeconds,
                 item.Reading.DelaySeconds,
-                Math.Round(item.Reading.Miles, 2)))
+                Math.Round(item.Reading.Miles, 2),
+                item.Reading.Method,
+                item.Reading.Legs,
+                item.Reading.RouteFrom,
+                item.Reading.RouteLeft))
             .ToList();
 
     /// <summary>Fold one reading into the approach.</summary>

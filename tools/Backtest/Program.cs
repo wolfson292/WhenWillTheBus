@@ -5,7 +5,15 @@
 // without an endogenous "pace ratio" for today's traffic.
 //
 // Usage:
-//   dotnet run --project tools/Backtest -- <copy of history.json> [--earlier]
+//   dotnet run --project tools/Backtest -- <copy of history.json> [--earlier] [--traffic]
+//
+// --traffic scores the two Apple Maps estimates in TrafficEstimator instead
+// of the pace ratio, at each recorded traffic answer. --earlier is the
+// verdict there, since it is what the live worker would have known. Neither
+// is wired into the live estimate until, five minutes out over at least 15
+// runs of each kind, it beats the route match by 0.2 min typical, adds no
+// late misses, keeps p90 within 0.1 min and bias within 0.3, and wins on at
+// least 60% of runs -- without losing more than 0.2 min at 10 and 15 minutes.
 //
 // Each run is judged against the OTHER runs of the same kind (morning or
 // afternoon), never against itself: the reference implementation shipped a
@@ -30,11 +38,17 @@ if (args.Length == 0 || !File.Exists(args[0]))
 }
 
 bool earlierOnly = args.Contains("--earlier");
+bool trafficMode = args.Contains("--traffic");
 List<RunArrival> all = HistoryStore.Deserialise(File.ReadAllText(args[0]))
     .SelectMany(rider => rider.Arrivals)
     .Where(run => !run.Substitute && run.Track.Count > 1)
     .OrderBy(run => run.Arrival)
     .ToList();
+
+if (trafficMode)
+{
+    return Traffic(all, earlierOnly);
+}
 
 // Seconds before the real arrival at which the estimate is scored. Five
 // minutes is when a parent decides whether to walk out of the door.
@@ -237,4 +251,144 @@ static double? Pace(List<RunArrival> others, IReadOnlyList<TrackPoint> track, in
     }
 
     return perJourney.Count < RouteMatcher.MinimumRouteSamples ? null : Percentile(perJourney, 50);
+}
+
+
+// Replays each recorded traffic answer as the worker would have used it, and
+// scores the route match alone, Apple + overhead, and route match + surprise.
+static int Traffic(List<RunArrival> all, bool earlierOnly)
+{
+    int[] horizons = [2700, 1800, 900, 600, 300, 180];
+    string[] names = ["baseline", "apple + overhead", "apple + overhead >15m", "route + surprise"];
+    List<Dictionary<int, List<(RunArrival Run, int Error)>>> errors = names
+        .Select(_ => horizons.ToDictionary(horizon => horizon, _ => new List<(RunArrival, int)>()))
+        .ToList();
+    int[] answered = new int[names.Length];
+    int replayed = 0, asked = 0;
+
+    foreach (RunArrival today in all.Where(TrafficEstimator.Trains))
+    {
+        long todayFrom = today.Arrival.ToUnixTimeSeconds();
+        List<RunArrival> others = all
+            .Where(other => other.Run == today.Run && other != today
+                && (!earlierOnly || other.Arrival < today.Arrival))
+            .ToList();
+
+        // Leave-one-out: a past answer asked along TODAY's track already knows how today went.
+        List<RunArrival> trainers = others
+            .Select(other => other with { Traffic = [.. other.Traffic.Where(sample => sample.RouteFrom != todayFrom)] })
+            .ToList();
+        Dictionary<RunArrival, RunArrival> trainerOf = others.Zip(trainers).ToDictionary(pair => pair.First, pair => pair.Second);
+        if (others.Count < RouteMatcher.MinimumRouteSamples)
+        {
+            continue;
+        }
+
+        replayed++;
+        IReadOnlyList<TrackPoint> track = today.Track;
+        (double Raw, double Ratio)? previous = null;
+        List<(int Truth, int?[] Left)> estimates = [];
+
+        foreach (TrafficSample sample in TrafficEstimator.Comparable(today).OrderByDescending(sample => sample.SecondsBeforeArrival))
+        {
+            // The fix the worker had when it asked: the last one at or before the ask, within 30 s.
+            int index = -1;
+            for (int at = 0; at < track.Count; at++)
+            {
+                if (track[at].SecondsBeforeArrival >= sample.SecondsBeforeArrival)
+                {
+                    index = at;
+                }
+            }
+
+            if (index < 1 || track[index].SecondsBeforeArrival - sample.SecondsBeforeArrival > 30)
+            {
+                continue;
+            }
+
+            asked++;
+            int sinceFix = track[index].SecondsBeforeArrival - sample.SecondsBeforeArrival;
+            int? plain = Remaining(others, track, index) is int fromFix ? fromFix - sinceFix : null;
+            TrafficReading reading = new(
+                sample.TravelSeconds, sample.NoTrafficSeconds, sample.DelaySeconds, sample.Miles,
+                sample.Method, sample.Legs, sample.RouteFrom, sample.RouteLeft);
+
+            int? apple = TrafficEstimator.AppleOverhead(reading, trainers);
+            if (apple is int a && plain is int p && TrafficEstimator.Implausible(a, p))
+            {
+                apple = null;
+            }
+
+            (double Raw, double Ratio)? surprise = TrafficEstimator.SurpriseRaw(
+                reading, LeftPerJourney(others, track, index).Select(pair => (trainerOf[pair.Key], pair.Value)));
+            int adjust = TrafficEstimator.Surprise(surprise, previous);
+            previous = surprise;
+
+            if (plain is int basis)
+            {
+                answered[1] += apple is null ? 0 : 1;
+                answered[2] += apple is not null && basis > 900 ? 1 : 0;
+                answered[3] += adjust != 0 ? 1 : 0;
+            }
+
+            estimates.Add((sample.SecondsBeforeArrival,
+            [
+                plain,
+                apple ?? plain,
+                apple is int long_ && plain > 900 ? long_ : plain,
+                plain + adjust,
+            ]));
+        }
+
+        foreach (int horizon in horizons)
+        {
+            (int Truth, int?[] Left) at = estimates
+                .Where(estimate => estimate.Left[0] is not null
+                    && estimate.Truth >= horizon && estimate.Truth - horizon <= 60)
+                .OrderBy(estimate => estimate.Truth)
+                .FirstOrDefault();
+            if (at.Left is null)
+            {
+                continue;
+            }
+
+            for (int variant = 0; variant < names.Length; variant++)
+            {
+                errors[variant][horizon].Add((today, at.Left[variant]!.Value - at.Truth));
+            }
+        }
+    }
+
+    Console.WriteLine(
+        $"=== Apple Maps traffic, {(earlierOnly ? "earlier runs only" : "every other run")}: "
+        + $"{replayed} runs, {asked} answers replayed");
+    Console.WriteLine("    error in minutes; positive = estimate LATE; 'late' counts misses over 2 min late;");
+    Console.WriteLine("    'won' = share of runs a variant beat the baseline at that horizon; 'used' = answers it changed");
+    Console.WriteLine($"{"variant",-22}{"used",6} " + string.Concat(horizons.Select(h => $"| {h / 60,2}m:  n  typ  p90 late  bias  won ")));
+    for (int variant = 0; variant < names.Length; variant++)
+    {
+        Console.Write($"{names[variant],-22}{answered[variant],6} ");
+        foreach (int horizon in horizons)
+        {
+            List<(RunArrival Run, int Error)> found = errors[variant][horizon];
+            if (found.Count == 0)
+            {
+                Console.Write("|        n/a".PadRight(39));
+                continue;
+            }
+
+            List<int> values = [.. found.Select(item => item.Error)];
+            double typical = values.Average(error => Math.Abs(error)) / 60;
+            double p90 = Percentile([.. values.Select(error => (double)Math.Abs(error))], 90) / 60;
+            int late = values.Count(error => error > 120);
+            double bias = Math.Round(values.Average() / 60, 1) + 0.0; // never "-0.0"
+            Dictionary<RunArrival, int> baseline = errors[0][horizon].ToDictionary(item => item.Run, item => item.Error);
+            double won = found.Count(item => Math.Abs(item.Error) < Math.Abs(baseline[item.Run])) / (double)found.Count;
+            Console.Write($"| {found.Count,6} {typical,4:F1} {p90,4:F1} {late,4} {bias,5:+0.0;-0.0} {won,4:P0} ");
+        }
+
+        Console.WriteLine();
+    }
+
+    return 0;
 }

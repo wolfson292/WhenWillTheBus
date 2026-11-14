@@ -155,6 +155,18 @@ public static class Tuning
     /// </summary>
     public const int TrafficLegLimit = 60;
 
+    /// <summary>How old a traffic answer may be and still steer an estimate: one ask and one poll.</summary>
+    public static readonly TimeSpan TrafficFreshFor = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// Past runs with traffic recorded the same way before either traffic
+    /// estimate answers. Three is a median that one odd day cannot carry.
+    /// </summary>
+    public const int TrafficMinRuns = 3;
+
+    /// <summary>Recorded answers a past run needs to count as one of those.</summary>
+    public const int TrafficMinSamples = 5;
+
     /// <summary>
     /// How long the bus must stand still before it counts as parked rather than
     /// stopped. Longer than a red light or a stop for another child, short
