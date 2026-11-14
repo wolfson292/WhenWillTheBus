@@ -17,9 +17,10 @@
 #   [DEVELOPMENT_TEAM=XXXXXXXXXX] scripts/build-testflight.sh --upload        # build, then upload
 #   [DEVELOPMENT_TEAM=XXXXXXXXXX] scripts/build-testflight.sh --upload-only   # upload what is built
 #
-# --upload-only exists because the two halves cost wildly different amounts and
-# it is the cheap one that fails: rebuilding forty minutes of AOT to retry a
-# ninety-second transfer is the wrong shape.
+# --upload-only exists because the upload is the half that fails, and there is
+# no reason to rebuild to retry it. Measured 14 Nov 2026 on the Mac mini: build
+# and upload together took 3 to 4.5 minutes, the upload itself about a second.
+# (This said "forty minutes of AOT" once; it has not been true for a long time.)
 
 set -euo pipefail
 
@@ -34,8 +35,7 @@ ONLY_UPLOAD=0
 case "${1:-}" in
   "") ;;
   --upload) UPLOAD=1 ;;
-  # Uploading is the cheap half and the half that fails. Rebuilding forty
-  # minutes of AOT to retry a ninety-second transfer is the wrong shape.
+  # Uploading is the half that fails; retry it without rebuilding.
   --upload-only) UPLOAD=1; ONLY_UPLOAD=1 ;;
   *) wwtb_unknown "${BASH_SOURCE[0]}" "$1" ;;
 esac
