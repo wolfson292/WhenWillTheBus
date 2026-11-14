@@ -529,6 +529,41 @@ public sealed class PredictionEngine(LocalClock clock)
         return (five, final);
     }
 
+    /// <summary>
+    /// How wrong the estimate standing each whole minute before the arrival
+    /// was: the last one published at or before that minute, as a parent
+    /// glancing at the phone then would have seen it.
+    /// </summary>
+    /// <remarks>
+    /// Only minutes the log reaches back to: an estimate published at 17:05
+    /// says nothing about what the phone showed at 17:00. Minute 0 is the last
+    /// estimate before the bus came, so the curve always ends at the arrival.
+    /// </remarks>
+    public static IReadOnlyList<AccuracyPoint> Accuracy(
+        IReadOnlyList<(DateTimeOffset At, DateTimeOffset Predicted)> log, DateTimeOffset arrival)
+    {
+        List<(DateTimeOffset At, DateTimeOffset Predicted)> before =
+            [.. log.Where(entry => entry.At <= arrival).OrderBy(entry => entry.At)];
+        List<AccuracyPoint> points = [];
+        for (int minutes = Tuning.AccuracyMinutes; minutes >= 0; minutes--)
+        {
+            DateTimeOffset at = arrival.AddMinutes(-minutes);
+            int standing = before.FindLastIndex(entry => entry.At <= at);
+            if (standing >= 0)
+            {
+                points.Add(new AccuracyPoint(minutes, (int)(before[standing].Predicted - arrival).TotalSeconds));
+            }
+        }
+
+        // Minute 0 is the LAST estimate, even one published seconds before the bus came.
+        if (before.Count > 0 && (points.Count == 0 || points[^1].MinutesOut != 0))
+        {
+            points.Add(new AccuracyPoint(0, (int)(before[^1].Predicted - arrival).TotalSeconds));
+        }
+
+        return points;
+    }
+
     private readonly record struct RouteEstimate(
         DateTimeOffset Arrival, int Seen, DateTimeOffset Earliest, DateTimeOffset Latest);
 
@@ -1128,6 +1163,8 @@ public sealed class PredictionEngine(LocalClock clock)
                 approach.Finish(pending.When);
 
             (int? errorAtFive, int? errorAtArrival) = Score(key, pending.When);
+            IReadOnlyList<AccuracyPoint> accuracy = Accuracy(
+                _predicted.GetValueOrDefault(key) ?? [], pending.When);
             _predicted.Remove(key);
 
             List<RunArrival> history = _arrivals.TryGetValue(key.ChildId, out List<RunArrival>? existing)
@@ -1148,6 +1185,7 @@ public sealed class PredictionEngine(LocalClock clock)
                 Boarded = BoardingFor(student, key.Run, key.Day),
                 ErrorAtFiveMinutes = errorAtFive,
                 ErrorAtArrival = errorAtArrival,
+                Accuracy = accuracy,
             };
 
             // Through Merge, never a plain Add: a bus reaches a stop once per
@@ -1209,6 +1247,9 @@ public sealed class PredictionEngine(LocalClock clock)
                 RoadConfidence = winner.RoadConfidence ?? loser.RoadConfidence,
                 Review = winner.Review ?? loser.Review,
                 Traffic = winner.Traffic.Count > 0 ? winner.Traffic : loser.Traffic,
+                Accuracy = winner.Accuracy.Count > 0 ? winner.Accuracy : loser.Accuracy,
+                ErrorAtFiveMinutes = winner.ErrorAtFiveMinutes ?? loser.ErrorAtFiveMinutes,
+                ErrorAtArrival = winner.ErrorAtArrival ?? loser.ErrorAtArrival,
             };
         }
 

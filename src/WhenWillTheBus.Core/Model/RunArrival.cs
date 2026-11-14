@@ -79,6 +79,14 @@ public sealed record RunArrival
     public int? ErrorAtFiveMinutes { get; init; }
 
     /// <summary>
+    /// How wrong the estimate standing each whole minute before the arrival
+    /// was, from <see cref="Tuning.AccuracyMinutes"/> out down to the last one
+    /// before the bus came. Positive means late. Empty for a run nobody watched
+    /// or one recorded before 14 Nov 2026.
+    /// </summary>
+    public IReadOnlyList<AccuracyPoint> Accuracy { get; init; } = [];
+
+    /// <summary>
     /// How wrong the LAST estimate before arrival was, in seconds. Positive
     /// means late.
     /// </summary>

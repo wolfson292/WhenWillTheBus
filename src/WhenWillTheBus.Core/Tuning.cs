@@ -283,6 +283,12 @@ public static class Tuning
     /// </summary>
     public const int DaysAhead = 8;
 
+    /// <summary>
+    /// How far before each arrival the estimate's error is kept, minute by
+    /// minute: a little longer than the afternoon approach is watched.
+    /// </summary>
+    public const int AccuracyMinutes = 60;
+
     /// <summary>Monday to Friday, before anything has been learned.</summary>
     public const int SchoolWeek = 5;
 

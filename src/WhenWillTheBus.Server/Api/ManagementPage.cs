@@ -152,7 +152,13 @@ public static class ManagementPage
                 : string.Join(" · ", today.Select(scan =>
                     $"{Escape(scan.Kind.ToString().ToLowerInvariant())} {Time(scan.Timestamp, clock)}")));
 
-            html.Append("</dl></section>");
+            html.Append("</dl>");
+
+            IReadOnlyList<RunArrival> learned = engine.ArrivalsFor(student.ChildId);
+            html.Append("""<h4>How close the estimate was, minute by minute</h4><div class="charts">""");
+            html.Append(AccuracyChart.Render(learned, Run.Am));
+            html.Append(AccuracyChart.Render(learned, Run.Pm));
+            html.Append("</div></section>");
         }
     }
 
@@ -425,6 +431,17 @@ public static class ManagementPage
         dt { color: var(--dim); }
         dd { margin: 0; }
         .warn { color: var(--warn); }
+        h4 { font-size: 13px; font-weight: 500; color: var(--dim); margin: 16px 0 6px; }
+        .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+        .chart { margin: 0; }
+        .chart figcaption { font-weight: 500; font-size: 14px; }
+        .chart .dim { color: var(--dim); font-weight: 400; }
+        .chart svg { width: 100%; height: auto; display: block; }
+        .chart .grid { stroke: var(--line); stroke-width: 1; }
+        .chart .zero { stroke: var(--dim); stroke-width: 1; }
+        .chart .axis { fill: var(--dim); font-size: 11px; }
+        .chart .band { fill: #3b82c4; fill-opacity: .28; stroke: none; }
+        .chart .mid { fill: none; stroke: #3b82c4; stroke-width: 2.5; stroke-linejoin: round; }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th { text-align: left; font-weight: 500; color: var(--dim); font-size: 12px;
              text-transform: uppercase; letter-spacing: .05em; }

@@ -166,6 +166,8 @@ public static class HistoryStore
                 writer.WriteNumber("error_final", final);
             }
 
+            AccuracyFields.Write(writer, arrival);
+
             if (arrival.Boarded is not null)
             {
                 writer.WriteString("boarded", arrival.Boarded.Value.ToString("O", CultureInfo.InvariantCulture));
@@ -314,6 +316,7 @@ public static class HistoryStore
                 Boarded = TryInstant(item.String("boarded"), out DateTimeOffset boarded) ? boarded : null,
                 ErrorAtFiveMinutes = (int?)item.Long("error_5min"),
                 ErrorAtArrival = (int?)item.Long("error_final"),
+                Accuracy = AccuracyFields.Read(item),
             }));
         }
 

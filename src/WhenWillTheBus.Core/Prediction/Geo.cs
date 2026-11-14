@@ -228,3 +228,8 @@ public static class Geo
         return (DistanceMiles(latitude, longitude, metLatitude, metLongitude), age);
     }
 }
+
+/// <summary>How wrong the standing estimate was some whole minutes before the bus came.</summary>
+/// <param name="MinutesOut">Minutes before the real arrival; 0 is the last estimate before it.</param>
+/// <param name="ErrorSeconds">Estimate minus arrival: positive means it said LATER than the bus came.</param>
+public readonly record struct AccuracyPoint(int MinutesOut, int ErrorSeconds);
