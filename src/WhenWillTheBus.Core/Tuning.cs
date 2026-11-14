@@ -214,15 +214,28 @@ public static class Tuning
     /// out mid-run, before the rungs and the clock take over.
     /// </summary>
     /// <remarks>
-    /// A single fix the match cannot place -- a turn the past journeys took
-    /// another way -- used to drop straight to the usual time of day. On
-    /// 5 Nov the bus came 17 minutes after it, and the estimate jumped 15
-    /// minutes early for a poll at 23 and again at 11 minutes out. Replayed
-    /// over 58 runs, two minutes bridges six of the ten runs that did this and
-    /// changes nothing at 15, 10, 5 or 3 minutes out; longer barely helps, and
-    /// a longer gap is likelier a bus that has really left the usual route.
+    /// The match drops out where a past journey drove the same road twice --
+    /// a loop -- and it cannot tell which pass the bus is on, and then fell
+    /// straight to the usual time of day: on a late day a quarter of an hour
+    /// wrong. On 3 Nov nineteen past afternoons passed the bus and none would
+    /// place it, and the estimate sat 33 minutes early for minutes at a time.
+    ///
+    /// Replayed over 58 runs: ten minutes halves the runs with such jumps
+    /// (14 to 7), leaves no run more than two minutes worse at 15, 10, 5 or 3
+    /// minutes out, and longer gains nothing. Telling the passes of a loop
+    /// apart by where the bus last matched was tried as well and made the
+    /// estimate worse on four runs by up to 12 minutes, so it is not done.
     /// </remarks>
-    public static readonly TimeSpan RouteDropoutBridge = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan RouteDropoutBridge = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// How much farther from the stop than when the route last placed it the
+    /// bus may be and still be bridged. A bus driving AWAY is not on the route
+    /// the last estimate assumed: on 2 Nov the morning bus passed 0.8 miles
+    /// from the stop, then drove out to 5.4 miles and parked, and bridging held
+    /// "nearly here" for ten minutes where the usual time was right.
+    /// </summary>
+    public const double RouteDropoutDriftMiles = 0.5;
 
     /// <summary>Below this, nothing is worth republishing however tight the band gets.</summary>
     public static readonly TimeSpan ArrivalHysteresisFloor = TimeSpan.FromSeconds(30);

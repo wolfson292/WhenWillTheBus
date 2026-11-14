@@ -6,8 +6,10 @@ namespace WhenWillTheBus.Core.Prediction;
 
 /// <summary>
 /// Rebuilds the minute-by-minute error of a run from before it was recorded,
-/// by replaying the bus's stored track, poll by poll, the way the live
-/// estimate works -- with only the runs that came before it.
+/// by replaying the bus's stored track, poll by poll, through the estimate
+/// as it works NOW -- with only the runs that came before it. So a fix to the
+/// estimate shows on every past day at the next start, and the dots of what
+/// the phone actually showed at the time say how far it has come.
 /// </summary>
 /// <remarks>
 /// Each poll takes the first of the three bases that answers, in the live
@@ -19,8 +21,8 @@ namespace WhenWillTheBus.Core.Prediction;
 /// place fell to the usual time, 17 minutes before that day's bus.
 ///
 /// Still an approximation, and marked as one
-/// (<see cref="RunArrival.AccuracyRebuilt"/>): parked-bus handling and
-/// the exact set of past runs the worker held that day are not repeated.
+/// (<see cref="RunArrival.AccuracyRebuilt"/>): the exact set of past runs
+/// the worker held that day, and the order its polls fell in, are not repeated.
 /// </remarks>
 public static class AccuracyReplay
 {
@@ -30,20 +32,20 @@ public static class AccuracyReplay
     /// <summary>One poll's estimate, as error against the real arrival, with its range. Seconds.</summary>
     private readonly record struct Estimate(int Error, int? Low, int? High);
 
-    /// <param name="bridge">
-    /// How long a route estimate may stand in for a route match that dropped
-    /// out (<see cref="Tuning.RouteDropoutBridge"/> since 14 Nov). Zero, the
-    /// default, replays a past run as the estimate then worked, which is what
-    /// the phone showed; the rebuilt curves are history, not a forecast.
+    /// <param name="asBefore">
+    /// Replay the estimate as it was before 14 Nov, with no bridging of a
+    /// route dropout, to measure what that changed.
     /// </param>
     public static IReadOnlyList<AccuracyPoint> Rebuild(
-        RunArrival run, IEnumerable<RunArrival> history, LocalClock clock, int bridge = 0)
+        RunArrival run, IEnumerable<RunArrival> history, LocalClock clock, bool asBefore = false)
     {
-        IReadOnlyList<TrackPoint> track = run.Track;
-        if (track.Count < 2)
+        int bridge = asBefore ? 0 : (int)Tuning.RouteDropoutBridge.TotalSeconds;
+        if (run.Track.Count < 2)
         {
             return [];
         }
+
+        IReadOnlyList<TrackPoint> track = Polls(run.Track);
 
         List<RunArrival> earlier = [.. history
             .Where(past => past.Run == run.Run && !past.Substitute && past.Arrival < run.Arrival)
@@ -54,16 +56,43 @@ public static class AccuracyReplay
         // What was showing after each poll, oldest first.
         List<(int SecondsBefore, int Error)> shown = [];
         int? held = null;
-        (int At, Estimate Estimate)? lastRoute = null;
+        (int At, Estimate Estimate, double Miles)? lastRoute = null;
+        TrackPoint stop = track[^1];
         for (int index = 0; index < track.Count; index++)
         {
             int at = track[index].SecondsBeforeArrival;
+
+            // 0. Parked short of the stop: the usual time, unless even the route
+            //    from here says later -- PredictionEngine's rule 0, which comes
+            //    before the route and so before any bridging of it.
+            if (Parked(track, index))
+            {
+                Estimate? fromHere = RouteEstimate(track, index, earlier);
+                Estimate? usual = clockEstimate is Estimate clockNow && clockNow.Error < -at
+                    ? clockNow with { Error = -at }
+                    : clockEstimate;
+                Estimate? parked = fromHere is Estimate later && (usual is null || later.Error > usual.Value.Error)
+                    ? fromHere
+                    : usual;
+                if (parked is Estimate stoodStill)
+                {
+                    held = held is int shownBefore && CloseEnough(stoodStill, shownBefore) ? shownBefore : stoodStill.Error;
+                    shown.Add((at, held.Value));
+                }
+
+                continue;
+            }
+
             Estimate? route = RouteEstimate(track, index, earlier);
+            double miles = Geo.DistanceMiles(track[index].Latitude, track[index].Longitude, stop.Latitude, stop.Longitude);
             if (route is Estimate matched)
             {
-                lastRoute = (at, matched);
+                lastRoute = (at, matched, miles);
             }
-            else if (lastRoute is (int when, Estimate before) && when - at <= bridge && before.Error > -at)
+            else if (lastRoute is (int when, Estimate before, double then)
+                && when - at <= bridge
+                && before.Error > -at
+                && miles <= then + Tuning.RouteDropoutDriftMiles)
             {
                 route = before;
             }
@@ -89,6 +118,62 @@ public static class AccuracyReplay
         }
 
         return points;
+    }
+
+    /// <summary>
+    /// The track as the worker polled it. A standing bus leaves gaps -- the
+    /// track keeps no fix that did not move -- and the live estimate polled
+    /// right through them, which is when it saw the bus was parked. So a gap
+    /// that ends where it began is filled with a poll every 30 seconds there.
+    /// </summary>
+    private static List<TrackPoint> Polls(IReadOnlyList<TrackPoint> track)
+    {
+        int poll = (int)Tuning.BusPollInterval.TotalSeconds;
+        List<TrackPoint> polls = [track[0]];
+        for (int index = 1; index < track.Count; index++)
+        {
+            TrackPoint before = track[index - 1];
+            TrackPoint next = track[index];
+            if (Geo.DistanceMiles(before.Latitude, before.Longitude, next.Latitude, next.Longitude) <= Tuning.ParkedRadiusMiles)
+            {
+                for (int at = before.SecondsBeforeArrival - poll; at > next.SecondsBeforeArrival + (poll / 2); at -= poll)
+                {
+                    polls.Add(before with { SecondsBeforeArrival = at });
+                }
+            }
+
+            polls.Add(next);
+        }
+
+        return polls;
+    }
+
+    /// <summary>
+    /// <c>PredictionEngine.ParkedOn</c>: standing within a few dozen metres
+    /// for <see cref="Tuning.ParkedAfter"/>, more than
+    /// <see cref="Tuning.ParkedBeyondMiles"/> from the stop (the track's end).
+    /// </summary>
+    private static bool Parked(IReadOnlyList<TrackPoint> track, int index)
+    {
+        TrackPoint here = track[index];
+        TrackPoint stop = track[^1];
+        if (index < 1 || Geo.DistanceMiles(here.Latitude, here.Longitude, stop.Latitude, stop.Longitude) <= Tuning.ParkedBeyondMiles)
+        {
+            return false;
+        }
+
+        int since = here.SecondsBeforeArrival;
+        for (int earlier = index - 1; earlier >= 0; earlier--)
+        {
+            if (Geo.DistanceMiles(track[earlier].Latitude, track[earlier].Longitude, here.Latitude, here.Longitude) > Tuning.ParkedRadiusMiles)
+            {
+                break;
+            }
+
+            since = track[earlier].SecondsBeforeArrival;
+        }
+
+        return since - here.SecondsBeforeArrival >= Tuning.ParkedAfter.TotalSeconds;
     }
 
     /// <summary><c>PredictionEngine.CloseEnough</c>: whether the number showing may stay.</summary>

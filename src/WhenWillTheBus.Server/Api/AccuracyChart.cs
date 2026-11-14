@@ -145,7 +145,7 @@ public static class AccuracyChart
                 ? $"; usually {(normal.TypicalSeconds / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min off."
                 : ".";
             string how = day.AccuracyRebuilt
-                ? " Dashed: rebuilt afterwards from the bus's track and the runs before it, not recorded from what the phone showed."
+                ? " Dashed: the estimate as it works now, replayed over this run's track with the runs before it -- not what the phone showed then."
                 : string.Empty;
             string dots = day.ErrorAtFiveMinutes is not null || day.ErrorAtArrival is not null
                 ? " Dots: what the phone actually showed."
@@ -165,7 +165,7 @@ public static class AccuracyChart
         int rebuilt = arrivals.Count(arrival => arrival.Run == run && !arrival.Substitute
             && arrival.Accuracy.Count > 0 && arrival.AccuracyRebuilt);
         string total = $"{rows.Max(row => row.Runs)} run(s)";
-        return rebuilt == 0 ? total : $"{total}, {rebuilt} rebuilt from their tracks";
+        return rebuilt == 0 ? total : $"{total}, {rebuilt} replayed with today's estimate";
     }
 
     private static string Signed(int seconds) =>

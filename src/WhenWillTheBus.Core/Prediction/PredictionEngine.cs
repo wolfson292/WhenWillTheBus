@@ -46,7 +46,7 @@ public sealed class PredictionEngine(LocalClock clock)
     private const int PredictionLogLimit = 256;
 
     /// <summary>Each run's last route estimate and when it was made, to bridge a dropout.</summary>
-    private readonly Dictionary<RunKey, (DateTimeOffset At, RouteEstimate Estimate)> _lastRoute = [];
+    private readonly Dictionary<RunKey, (DateTimeOffset At, RouteEstimate Estimate, double? Miles)> _lastRoute = [];
 
     public LocalClock Clock { get; } = clock;
 
@@ -722,9 +722,10 @@ public sealed class PredictionEngine(LocalClock clock)
     private RouteEstimate? RouteBridged(Student student, Run run, DateTimeOffset now)
     {
         RunKey key = new(student.ChildId, run, Clock.DateOf(now));
+        double? miles = _latest.GetValueOrDefault(student.ChildId)?.DistanceMiles;
         if (RouteArrival(student, run, now) is RouteEstimate matched)
         {
-            _lastRoute[key] = (now, matched);
+            _lastRoute[key] = (now, matched, miles);
             foreach (RunKey stale in _lastRoute.Keys.Where(other => other.Day != key.Day).ToList())
             {
                 _lastRoute.Remove(stale);
@@ -736,8 +737,9 @@ public sealed class PredictionEngine(LocalClock clock)
         // Only a CURRENT fix the match could not place. A stale or inactive
         // feed is not a bus off the usual road, and has its own handling.
         return _latest.GetValueOrDefault(student.ChildId) is { Status: BusStatusKind.Current, Bus: not null }
-            && _lastRoute.TryGetValue(key, out (DateTimeOffset At, RouteEstimate Estimate) last)
+            && _lastRoute.TryGetValue(key, out (DateTimeOffset At, RouteEstimate Estimate, double? Miles) last)
             && now - last.At <= Tuning.RouteDropoutBridge
+            && !(miles > last.Miles + Tuning.RouteDropoutDriftMiles)
             && last.Estimate.Arrival > now
                 ? last.Estimate
                 : null;

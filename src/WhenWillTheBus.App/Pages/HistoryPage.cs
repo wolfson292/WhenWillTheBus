@@ -83,7 +83,7 @@ public sealed class HistoryPage : ContentPage
             if (curve.Count >= 2)
             {
                 int rebuilt = run.Arrivals.Count(arrival => arrival.Accuracy.Count > 0 && arrival.AccuracyRebuilt);
-                string from = rebuilt > 0 ? $" ({rebuilt} rebuilt afterwards from the bus's track)" : string.Empty;
+                string from = rebuilt > 0 ? $" ({rebuilt} replayed with today's estimate over the bus's track)" : string.Empty;
                 _body.Children.Add(Note(
                     $"How close the estimate was, minute by minute, over {curve.Max(row => row.Runs)} run(s){from}. "
                     + "Line: the usual error; shaded: where 8 runs in 10 fell. Late means the bus came first."));

@@ -63,7 +63,7 @@ public sealed class PredictionEngineTests
     /// <summary>
     /// 5 Nov: one fix the route match could not place dropped the estimate to
     /// the usual time of day, 15 minutes from where it stood on a late day.
-    /// The last route estimate now stands in for a couple of minutes.
+    /// The last route estimate now stands in for up to ten minutes.
     /// </summary>
     [Fact]
     public void AFixTheRouteCannotPlaceKeepsTheLastRouteTimeForAWhile()
@@ -83,9 +83,29 @@ public sealed class PredictionEngineTests
         Assert.Equal(PredictionBasis.Route, bridged.Basis);
         Assert.Equal(matched.Arrival, bridged.Arrival);
 
-        DateTimeOffset longer = live.AddMinutes(3);
+        DateTimeOffset longer = live.AddMinutes(11);
         engine.Observe(EngineFixtures.MorningOnly, EngineFixtures.Reading(lost, 2.0, BusStatusKind.Current, 0), longer);
         Assert.NotEqual(PredictionBasis.Route, engine.PredictNextArrival(EngineFixtures.MorningOnly, longer)!.Basis);
+    }
+
+    /// <summary>
+    /// 2 Nov: the morning bus passed near the stop, then drove away out to 5.4
+    /// miles. A bus heading away is not on the route the last estimate
+    /// assumed, so the last route time is not kept for it.
+    /// </summary>
+    [Fact]
+    public void ABusDrivingAwayIsNotHeldToTheLastRouteTime()
+    {
+        PredictionEngine engine = WithTwoPastMornings();
+        DateTimeOffset live = EngineFixtures.LocalAt(2026, 9, 17, 7, 50);
+        EngineFixtures.SeenMoving(engine, 600, 2.0, live);
+        Assert.Equal(PredictionBasis.Route, engine.PredictNextArrival(EngineFixtures.MorningOnly, live)!.Basis);
+
+        GeoPoint away = EngineFixtures.WhereItWasWith(570) with { Latitude = EngineFixtures.WhereItWasWith(570).Latitude + 0.03 };
+        DateTimeOffset later = live.AddSeconds(30);
+        engine.Observe(EngineFixtures.MorningOnly, EngineFixtures.Reading(away, 3.0, BusStatusKind.Current, 0), later);
+
+        Assert.NotEqual(PredictionBasis.Route, engine.PredictNextArrival(EngineFixtures.MorningOnly, later)!.Basis);
     }
 
     /// <summary>
