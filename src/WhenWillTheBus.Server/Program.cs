@@ -1054,6 +1054,17 @@ app.MapGet("/manage", async (
         "text/html; charset=utf-8");
 });
 
+// /manage's accuracy graph a day at a time. Under /manage, so it asks for the
+// same sign-in, and like it shows no coordinates.
+app.MapGet("/manage/accuracy", (BusMonitor monitor, PredictionEngine engine, LocalClock clock, string? day) =>
+    Results.Content(
+        ManagementPage.RenderAccuracy(
+            monitor.Students,
+            engine,
+            clock,
+            DateOnly.TryParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateOnly asked) ? asked : null),
+        "text/html; charset=utf-8"));
+
 // The app's Bus and Map tabs, for a laptop: https://nas.denlair.com/bus/.
 //
 // UNLIKE /manage, THIS PAGE SHOWS WHERE THE BUS IS -- it is the Map tab -- so

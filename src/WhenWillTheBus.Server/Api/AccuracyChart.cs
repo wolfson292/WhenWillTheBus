@@ -12,16 +12,37 @@ namespace WhenWillTheBus.Server.Api;
 /// minute before the bus came, ending at the arrival. Inline SVG, so the page
 /// stays one document with nothing fetched from anywhere.
 /// </summary>
+/// <remarks>
+/// Over every run it draws the usual error and the band 8 runs in 10 fell in.
+/// Given one day's run as well, it draws that run's own line over them, so a
+/// bad day can be seen against what is normal.
+/// </remarks>
 public static class AccuracyChart
 {
     private const int Width = 440, Height = 210;
-    private const int Left = 52, Right = 14, Top = 14, Bottom = 30;
+    private const int Left = 64, Right = 14, Top = 14, Bottom = 30;
 
-    public static string Render(IReadOnlyList<RunArrival> arrivals, Run run)
+    /// <param name="arrivals">Every learned arrival of the rider; only <paramref name="run"/>'s are used.</param>
+    /// <param name="day">One run to draw on its own over the others, or null for the overall picture.</param>
+    /// <param name="arrivedAt">That run's arrival, as local time to show.</param>
+    public static string Render(IReadOnlyList<RunArrival> arrivals, Run run, RunArrival? day = null, string? arrivedAt = null)
     {
         string title = run == Run.Am ? "Morning" : "Afternoon";
         IReadOnlyList<AccuracyRow> rows = AccuracyCurve.Build(arrivals.Where(arrival => arrival.Run == run));
-        if (rows.Count < 2)
+        IReadOnlyList<AccuracyPoint> own = day?.Accuracy ?? [];
+
+        if (day is not null && own.Count == 0)
+        {
+            return $"""
+                <figure class="chart"><figcaption>{title}</figcaption>
+                <p class="empty">{(day.Accuracy.Count == 0 && day.ErrorAtFiveMinutes is int five
+                    ? $"Recorded before the minute-by-minute graph: five minutes out it was {Signed(five)}."
+                    : "Nothing was recorded minute by minute for this run.")}</p>
+                </figure>
+                """;
+        }
+
+        if (day is null && rows.Count < 2)
         {
             return $"""
                 <figure class="chart"><figcaption>{title}</figcaption>
@@ -30,23 +51,26 @@ public static class AccuracyChart
                 """;
         }
 
-        int furthest = rows[0].MinutesOut;
-        int runs = rows.Max(row => row.Runs);
-        double reach = Math.Max(2, Math.Ceiling(rows.Max(row => Math.Max(Math.Abs(row.LowSeconds), Math.Abs(row.HighSeconds))) / 60.0));
+        int furthest = Math.Max(rows.Count > 0 ? rows[0].MinutesOut : 0, own.Count > 0 ? own.Max(point => point.MinutesOut) : 0);
+        double widest = Math.Max(
+            rows.Count > 0 ? rows.Max(row => Math.Max(Math.Abs(row.LowSeconds), Math.Abs(row.HighSeconds))) : 0,
+            own.Count > 0 ? own.Max(point => Math.Abs(point.ErrorSeconds)) : 0);
+        double reach = Math.Max(2, Math.Ceiling(widest / 60.0));
+        int step = reach > 6 ? (int)Math.Ceiling(reach / 3) : reach > 3 ? 2 : 1;
+        reach = Math.Ceiling(reach / step) * step;
 
         double X(int minutes) => Left + ((furthest - minutes) * (Width - Left - Right) / (double)Math.Max(1, furthest));
         double Y(int seconds) => Top + ((reach - (seconds / 60.0)) * (Height - Top - Bottom) / (2 * reach));
         string P(double value) => value.ToString("F1", CultureInfo.InvariantCulture);
 
+        string count = day is not null
+            ? $"arrived {Escape(arrivedAt ?? day.Arrival.ToString("HH:mm", CultureInfo.InvariantCulture))}"
+            : $"{rows.Max(row => row.Runs)} run(s)";
         StringBuilder svg = new();
         svg.Append(CultureInfo.InvariantCulture, $"""
-            <figure class="chart"><figcaption>{title} <span class="dim">· {runs} run(s)</span></figcaption>
+            <figure class="chart"><figcaption>{title} <span class="dim">· {count}</span></figcaption>
             <svg viewBox="0 0 {Width} {Height}" role="img" aria-label="{title} estimate error by minutes before arrival">
             """);
-
-        // Gridlines: whole minutes either side of zero, and every five minutes out.
-        int step = reach > 6 ? (int)Math.Ceiling(reach / 3) : reach > 3 ? 2 : 1;
-        reach = Math.Ceiling(reach / step) * step;
 
         // Counted out from zero, so "on time" is always a line of its own.
         for (int minute = -(int)reach; minute <= reach; minute += step)
@@ -66,27 +90,51 @@ public static class AccuracyChart
                 $"""<text class="axis" x="{P(X(minute))}" y="{Height - 10}" text-anchor="{(minute == 0 ? "end" : "middle")}">{(minute == 0 ? "arrived" : $"{minute}m")}</text>""");
         }
 
-        // The band most runs fell in, then the middle of them.
-        string upper = string.Join(' ', rows.Select(row => $"{P(X(row.MinutesOut))},{P(Y(row.HighSeconds))}"));
-        string lower = string.Join(' ', rows.Reverse().Select(row => $"{P(X(row.MinutesOut))},{P(Y(row.LowSeconds))}"));
-        svg.Append(CultureInfo.InvariantCulture, $"""<polygon class="band" points="{upper} {lower}"/>""");
-        svg.Append(CultureInfo.InvariantCulture,
-            $"""<polyline class="mid" points="{string.Join(' ', rows.Select(row => $"{P(X(row.MinutesOut))},{P(Y(row.MidSeconds))}"))}"/>""");
+        // The band most runs fell in, then the middle of them -- faded behind a single day.
+        string fade = day is null ? string.Empty : " behind";
+        if (rows.Count >= 2)
+        {
+            string upper = string.Join(' ', rows.Select(row => $"{P(X(row.MinutesOut))},{P(Y(row.HighSeconds))}"));
+            string lower = string.Join(' ', rows.Reverse().Select(row => $"{P(X(row.MinutesOut))},{P(Y(row.LowSeconds))}"));
+            svg.Append(CultureInfo.InvariantCulture, $"""<polygon class="band{fade}" points="{upper} {lower}"/>""");
+            svg.Append(CultureInfo.InvariantCulture,
+                $"""<polyline class="mid{fade}" points="{string.Join(' ', rows.Select(row => $"{P(X(row.MinutesOut))},{P(Y(row.MidSeconds))}"))}"/>""");
+        }
+
+        if (own.Count > 0)
+        {
+            svg.Append(CultureInfo.InvariantCulture,
+                $"""<polyline class="day" points="{string.Join(' ', own.Select(point => $"{P(X(point.MinutesOut))},{P(Y(point.ErrorSeconds))}"))}"/>""");
+        }
 
         svg.Append("</svg>");
-
-        AccuracyRow? five = rows.Cast<AccuracyRow?>().FirstOrDefault(row => row!.Value.MinutesOut == 5);
-        string summary = five is AccuracyRow at
-            ? $"Five minutes out: typically {P(at.TypicalSeconds / 60.0)} min off; 8 runs in 10 between "
-              + $"{Signed(at.LowSeconds)} and {Signed(at.HighSeconds)}."
-            : "Shaded: where 8 runs in 10 fell.";
-        svg.Append(CultureInfo.InvariantCulture,
-            $"""<p class="meta">Line: the usual error. {summary} Late means the bus came before the estimate said.</p></figure>""");
+        svg.Append(CultureInfo.InvariantCulture, $"""<p class="meta">{Summary(rows, day)} Late means the bus came before the estimate said.</p></figure>""");
         return svg.ToString();
     }
 
+    private static string Summary(IReadOnlyList<AccuracyRow> rows, RunArrival? day)
+    {
+        AccuracyRow? usual = rows.Cast<AccuracyRow?>().FirstOrDefault(row => row!.Value.MinutesOut == 5);
+        if (day is not null)
+        {
+            AccuracyPoint? five = day.Accuracy.Cast<AccuracyPoint?>().FirstOrDefault(point => point!.Value.MinutesOut == 5);
+            string that = five is AccuracyPoint at ? $"Five minutes out it was {Signed(at.ErrorSeconds)}" : "It had no estimate five minutes out";
+            string against = usual is AccuracyRow normal
+                ? $"; usually {(normal.TypicalSeconds / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min off."
+                : ".";
+            return $"Bright line: this run. Faded: every run. {that}{against}";
+        }
+
+        return usual is AccuracyRow row
+            ? $"Line: the usual error. Five minutes out: typically {(row.TypicalSeconds / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min off; "
+              + $"8 runs in 10 between {Signed(row.LowSeconds)} and {Signed(row.HighSeconds)}."
+            : "Line: the usual error. Shaded: where 8 runs in 10 fell.";
+    }
+
     private static string Signed(int seconds) =>
-        seconds == 0 ? "on time"
+        Math.Abs(seconds) < 30 ? "on time"
         : seconds > 0 ? $"{(seconds / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min late"
         : $"{(-seconds / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min early";
+
+    private static string Escape(string text) => System.Net.WebUtility.HtmlEncode(text);
 }

@@ -20,7 +20,7 @@ public sealed class AccuracyGraph : GraphicsView
 
     private sealed class Painter(IReadOnlyList<AccuracyRow> rows) : IDrawable
     {
-        private const float Left = 58, Right = 10, Top = 8, Bottom = 22;
+        private const float Left = 66, Right = 10, Top = 8, Bottom = 22;
 
         public void Draw(ICanvas canvas, RectF dirty)
         {
