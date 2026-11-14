@@ -118,7 +118,7 @@ public static class Tuning
     /// <summary>How often to ask a traffic service about the rest of a run being watched.</summary>
     /// <remarks>
     /// About 80 a school day at once a minute -- a morning window of twenty
-    /// minutes and an afternoon of an hour; see TrafficLegs for the calls each costs.
+    /// minutes and an afternoon of an hour; see TrafficLegMiles for the calls each costs.
     /// </remarks>
     public static readonly TimeSpan TrafficEvery = TimeSpan.FromMinutes(1);
 
@@ -132,12 +132,28 @@ public static class Tuning
     public const int TrafficPointLimit = 150;
 
     /// <summary>
-    /// How many legs the route ahead is cut into for a service that takes no
-    /// route of its own, so each leg is short enough that its fastest way is
-    /// the bus's road. Six a minute for about 80 minutes a day is under 500
-    /// calls, against Apple's 25,000.
+    /// How long each leg of the route ahead is, for a service that takes no
+    /// route of its own. Short enough that the fastest way between the two ends
+    /// is the bus's road, so the sum follows the bus round every estate.
     /// </summary>
-    public const int TrafficLegs = 6;
+    /// <remarks>
+    /// Replayed on 13 Nov against that afternoon's run, from 56 minutes out:
+    /// six equal legs came to 13 miles and 24 minutes for a run of 21 miles
+    /// that took 56, because each leg took the short way past the bus's loops.
+    /// Legs between the stops the bus was seen standing at did little better,
+    /// 17 miles: at a fix every thirty seconds most stops are never seen. A
+    /// leg every quarter to a third of a mile along a past run came to 20-25
+    /// miles, and from 24 minutes out to within three minutes of the real time,
+    /// before anything was added for the stops themselves.
+    /// </remarks>
+    public const double TrafficLegMiles = 0.3;
+
+    /// <summary>
+    /// The most legs asked about at once. A 21-mile afternoon is about seventy;
+    /// past the cap the legs simply grow longer. Sixty a minute for about 80
+    /// minutes a school day is under 5,000 calls, against Apple's 25,000.
+    /// </summary>
+    public const int TrafficLegLimit = 60;
 
     /// <summary>
     /// How long the bus must stand still before it counts as parked rather than

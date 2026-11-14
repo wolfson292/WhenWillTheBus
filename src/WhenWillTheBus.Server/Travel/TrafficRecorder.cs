@@ -26,8 +26,9 @@ namespace WhenWillTheBus.Server.Travel;
 /// Apple's ETA takes no route to follow, and left to itself it sends a car the
 /// fastest way while a school bus goes round the estate. So the route ahead
 /// (<see cref="PredictionEngine.RouteAhead"/>) is cut into short legs and each
-/// is asked about on its own: between two points well under a mile apart on
-/// the bus's road, the fastest way IS the bus's road.
+/// is asked about on its own: between two points a third of a mile apart on
+/// the bus's road, the fastest way IS the bus's road. What it still leaves
+/// out is the time standing at stops.
 /// </remarks>
 public sealed class TrafficRecorder(
     AppleMaps apple,
@@ -54,7 +55,7 @@ public sealed class TrafficRecorder(
             return;
         }
 
-        IReadOnlyList<(GeoPoint From, GeoPoint To)> legs = Legs(route, Tuning.TrafficLegs);
+        IReadOnlyList<(GeoPoint From, GeoPoint To)> legs = Legs(route, LegCount(route));
         DateOnly today = clock.DateOf(now);
         if (today != _day)
         {
@@ -71,20 +72,31 @@ public sealed class TrafficRecorder(
 
         try
         {
-            int travel = 0, still = 0;
-            double miles = 0;
-            foreach ((GeoPoint from, GeoPoint to) in legs)
+            // A few at a time: sixty in a row would hold the poll up for
+            // longer than a poll lasts.
+            using SemaphoreSlim gate = new(Concurrency);
+            AppleEta?[] answers = await Task.WhenAll(legs.Select(async leg =>
             {
-                // All or nothing: a sum missing a leg is a shorter route, not a reading.
-                if (await apple.EtaAsync(from, to, token).ConfigureAwait(false) is not AppleEta eta)
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                try
                 {
-                    return;
+                    return await apple.EtaAsync(leg.From, leg.To, token).ConfigureAwait(false);
                 }
+                finally
+                {
+                    gate.Release();
+                }
+            })).ConfigureAwait(false);
 
-                travel += eta.TravelSeconds;
-                still += eta.StaticSeconds;
-                miles += eta.Miles;
+            // All or nothing: a sum missing a leg is a shorter route, not a reading.
+            if (answers.Any(answer => answer is null))
+            {
+                return;
             }
+
+            int travel = answers.Sum(answer => answer!.Value.TravelSeconds);
+            int still = answers.Sum(answer => answer!.Value.StaticSeconds);
+            double miles = answers.Sum(answer => answer!.Value.Miles);
 
             engine.RecordTraffic(
                 student.ChildId, run, now, new TrafficReading(travel, still, Math.Max(0, travel - still), miles));
@@ -96,6 +108,25 @@ public sealed class TrafficRecorder(
             // it could cost a Lock Screen update.
             logger.LogWarning("Traffic not recorded: {Message}", error.Message);
         }
+    }
+
+    /// <summary>How many Apple calls run at once for one reading.</summary>
+    private const int Concurrency = 8;
+
+    /// <summary>
+    /// How many legs a route is cut into: one every
+    /// <see cref="Tuning.TrafficLegMiles"/>, at most <see cref="Tuning.TrafficLegLimit"/>.
+    /// </summary>
+    public static int LegCount(IReadOnlyList<GeoPoint> route)
+    {
+        double length = 0;
+        for (int index = 1; index < route.Count; index++)
+        {
+            length += Geo.DistanceMiles(
+                route[index - 1].Latitude, route[index - 1].Longitude, route[index].Latitude, route[index].Longitude);
+        }
+
+        return Math.Clamp((int)Math.Ceiling(length / Tuning.TrafficLegMiles), 1, Tuning.TrafficLegLimit);
     }
 
     /// <summary>

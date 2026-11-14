@@ -35,7 +35,7 @@ public sealed class TravelOptions
     /// under Apple's 25,000 a day for the team, so the recording can never eat
     /// the allowance the rest of the team draws on.
     /// </summary>
-    public int TrafficDailyLimit { get; set; } = 3000;
+    public int TrafficDailyLimit { get; set; } = 8000;
 
     /// <summary>How early to be at the stop before the bus is due.</summary>
     public TimeSpan Margin { get; set; } = TimeSpan.FromMinutes(2);

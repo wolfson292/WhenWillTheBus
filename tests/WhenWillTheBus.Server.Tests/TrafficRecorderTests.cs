@@ -47,6 +47,15 @@ public sealed class TrafficRecorderTests
     }
 
     [Fact]
+    public void ALegEveryThirdOfAMileUpToTheLimit()
+    {
+        // 0.002 degrees of longitude here is about 0.124 miles.
+        Assert.Equal(1, TrafficRecorder.LegCount(East(2)));
+        Assert.Equal(25, TrafficRecorder.LegCount(East(61)));
+        Assert.Equal(60, TrafficRecorder.LegCount(East(1000)));
+    }
+
+    [Fact]
     public void NoLegsWithoutTwoPoints() => Assert.Empty(TrafficRecorder.Legs(East(1), 6));
 
     [Fact]
