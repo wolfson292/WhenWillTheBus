@@ -320,6 +320,25 @@ show. The worker has never pushed to a real device.
   dotnet run --project tools/Backtest -- ~/history-copy.json --earlier
   ```
 
+- On 14 Nov 2026, replaying 58 runs through `AccuracyReplay` with only the
+  runs before each, against the route estimate as it now stands
+  (`RouteEstimator`: past journeys weighted by pace kept, read at the 0.35
+  quantile). None of these beat it:
+  - Recency: the median weighted towards recent runs (half-life 2 to 16
+    runs). Helped the slow November mornings and cost the September and
+    October ones as much; readings over two minutes late went from 10 to
+    11-13.
+  - Smoothing the estimate over the last two or three polls: late readings
+    10 to 15-16.
+  - Other holds than 45 s earlier / 90 s later (30/60 to 90/90): none did
+    better; each raised the late readings or the changes of the shown time.
+  - Yesterday's error, the day of the week, how late the bus is against its
+    usual time, and when the rider scanned aboard: none explains the error
+    that is left (correlations under 0.4, on 15 to 27 runs).
+  - Nothing tells a crawling morning from a quick one before the bus reaches
+    the crawl, so fifteen minutes out those mornings are still read five to
+    ten minutes early.
+
 ---
 
 ## Licence

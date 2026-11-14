@@ -641,19 +641,20 @@ public sealed class PredictionEngine(LocalClock clock)
             ? now - TimeSpan.FromMinutes(info.GpsAgeMinutes.Value)
             : now;
 
-        int? elapsed = null;
-        double? heading = null;
-
-        if (_approach.TryGetValue(new RunKey(student.ChildId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
-            && journey.Track.Count > 0)
+        // Today's journey as it was polled, counted in seconds before the
+        // fix: where the bus has been, which gives the way it is going now --
+        // so a past sample taken on the other side of a U-turn cannot claim
+        // to be where it is -- and how it has been getting along.
+        List<TrackPoint> sofar = [];
+        if (_approach.TryGetValue(new RunKey(student.ChildId, run, Clock.DateOf(now)), out ApproachRecorder? journey))
         {
-            elapsed = (int)(observed - journey.Track[0].When).TotalSeconds;
-
-            // Which way the bus is going right now, so a past sample taken on
-            // the other side of a U-turn cannot claim to be where it is.
-            List<GeoPoint> sofar = journey.Track.Select(point => new GeoPoint(point.Latitude, point.Longitude)).ToList();
-            sofar.Add(bus);
-            heading = Geo.HeadingOf(sofar);
+            foreach ((DateTimeOffset when, double latitude, double longitude) in journey.Track)
+            {
+                if (when < observed)
+                {
+                    sofar.Add(new TrackPoint((int)(observed - when).TotalSeconds, latitude, longitude));
+                }
+            }
         }
 
         // NOT FROM A BUS THAT HAS NOT YET BEEN SEEN TO MOVE. A route passes the
@@ -663,39 +664,28 @@ public sealed class PredictionEngine(LocalClock clock)
         // out and heading AWAY to a layover; matched with no heading it read as
         // three minutes from the stop, and the five-minute alert went out for a
         // bus that arrived at 07:54. The next fix, thirty seconds on, has one.
-        if (heading is null)
+        // RouteEstimator answers nothing without a heading, and a bus with no
+        // journey behind it has none.
+        if (sofar.Count == 0)
         {
             return null;
         }
 
-        List<int> remainders = [];
-        foreach (RunArrival past in ArrivalsFor(student.ChildId))
-        {
-            if (past.Run != run || past.Substitute || past.Track.Count == 0)
-            {
-                continue;
-            }
+        sofar.Add(new TrackPoint(0, bus.Latitude, bus.Longitude));
+        List<TrackPoint> polls = RouteEstimator.Polls(sofar);
 
-            int? left = RouteMatcher.NearestRemaining(
-                past.Track, bus.Latitude, bus.Longitude, elapsed, RouteMatcher.MatchRadiusMiles, heading);
+        List<IReadOnlyList<TrackPoint>> routes = [.. ArrivalsFor(student.ChildId)
+            .Where(past => past.Run == run && !past.Substitute && past.Track.Count > 0)
+            .Select(past => past.Track)];
 
-            if (left is not null)
-            {
-                remainders.Add(left.Value);
-            }
-        }
-
-        if (remainders.Count < RouteMatcher.MinimumRouteSamples)
+        // What the past journeys had left from here, weighted towards the
+        // ones today has kept pace with and read a little below the middle.
+        if (RouteEstimator.Estimate(polls, polls.Count - 1, routes) is not RouteEstimator.Reading route)
         {
             return null;
         }
 
-        remainders.Sort();
-        (IReadOnlyList<int> usual, _) = Statistics.RejectOutliers(
-            remainders, Statistics.OutlierFloorMinutes * 60);
-        int middle = Statistics.Median(usual);
-
-        DateTimeOffset estimate = observed.AddSeconds(middle);
+        DateTimeOffset estimate = observed.AddSeconds(route.Remaining);
         if (estimate <= now)
         {
             // By this reckoning the bus is already due, which after a long freeze
@@ -704,13 +694,11 @@ public sealed class PredictionEngine(LocalClock clock)
             return null;
         }
 
-        // Agreement among a handful of past journeys is not certainty.
-        double floor = Tuning.RouteBandFloor.TotalSeconds;
         return new RouteEstimate(
             estimate,
-            remainders.Count,
-            observed.AddSeconds(Math.Min(usual[0], middle - floor)),
-            observed.AddSeconds(Math.Max(usual[^1], middle + floor)));
+            route.Seen,
+            observed.AddSeconds(route.Low),
+            observed.AddSeconds(route.High));
     }
 
     /// <summary>

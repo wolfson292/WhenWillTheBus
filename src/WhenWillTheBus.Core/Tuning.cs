@@ -227,6 +227,36 @@ public static class Tuning
     public static readonly TimeSpan ArrivalHoldLater = TimeSpan.FromSeconds(90);
 
     /// <summary>
+    /// Where among the past journeys' remaining times the route estimate is
+    /// read: a little below the middle, because the middle leans late.
+    /// </summary>
+    /// <remarks>
+    /// See <see cref="Prediction.RouteEstimator"/>. Replayed over the runs
+    /// before 15 Oct, anything from 0.30 to 0.40 did as well as each other and
+    /// better than a half; lower than that gained nothing more there and cost
+    /// minutes on the slow mornings of November, where early is already the
+    /// error.
+    /// </remarks>
+    public const double RouteQuantile = 0.35;
+
+    /// <summary>
+    /// The nearest look back at how the bus has been getting on. Nearer than
+    /// this, one stop for another child is the whole of the difference
+    /// between a past journey and today.
+    /// </summary>
+    public static readonly TimeSpan PaceLookbackFrom = TimeSpan.FromSeconds(90);
+
+    /// <summary>The farthest look back at how the bus has been getting on.</summary>
+    public static readonly TimeSpan PaceLookbackTo = TimeSpan.FromSeconds(180);
+
+    /// <summary>
+    /// How far a past journey's implied arrival may have moved over that look
+    /// back before it counts for much less: each tolerance adrift divides its
+    /// weight by e. One poll, which is as finely as a fix places the bus.
+    /// </summary>
+    public static readonly TimeSpan PaceTolerance = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// How long the last route estimate stands in when the route match drops
     /// out mid-run, before the rungs and the clock take over.
     /// </summary>

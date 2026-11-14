@@ -70,13 +70,18 @@ public static class AccuracyReplay
             return [];
         }
 
-        IReadOnlyList<TrackPoint> track = Polls(run.Track);
+        IReadOnlyList<TrackPoint> track = RouteEstimator.Polls(run.Track);
 
         List<RunArrival> earlier = [.. history
             .Where(past => past.Run == run.Run && !past.Substitute && past.Arrival < run.Arrival)
             .OrderByDescending(past => past.Arrival)
             .Take(Tuning.ArrivalHistoryLimit)];
         Estimate? clockEstimate = ClockEstimate(run, earlier, clock);
+
+        // The tracks the route is judged by, and what each had left at every
+        // poll already asked about, so the look back at the pace is free.
+        List<IReadOnlyList<TrackPoint>> routes = [.. earlier.Where(past => past.Track.Count >= 2).Select(past => past.Track)];
+        Dictionary<int, int?[]?> memo = [];
 
         // What was showing after each poll, oldest first.
         List<Poll> shown = [];
@@ -93,7 +98,7 @@ public static class AccuracyReplay
             //    before the route and so before any bridging of it.
             if (Parked(track, index))
             {
-                Estimate? fromHere = RouteEstimate(track, index, earlier);
+                Estimate? fromHere = RouteEstimate(track, index, routes, memo);
                 Estimate? usual = clockEstimate is Estimate clockNow && clockNow.Error < -at
                     ? clockNow with { Error = -at }
                     : clockEstimate;
@@ -109,7 +114,7 @@ public static class AccuracyReplay
                 continue;
             }
 
-            Estimate? route = RouteEstimate(track, index, earlier);
+            Estimate? route = RouteEstimate(track, index, routes, memo);
             string basis = "route";
             if (route is Estimate matched)
             {
@@ -137,34 +142,6 @@ public static class AccuracyReplay
         }
 
         return shown;
-    }
-
-    /// <summary>
-    /// The track as the worker polled it. A standing bus leaves gaps -- the
-    /// track keeps no fix that did not move -- and the live estimate polled
-    /// right through them, which is when it saw the bus was parked. So a gap
-    /// that ends where it began is filled with a poll every 30 seconds there.
-    /// </summary>
-    private static List<TrackPoint> Polls(IReadOnlyList<TrackPoint> track)
-    {
-        int poll = (int)Tuning.BusPollInterval.TotalSeconds;
-        List<TrackPoint> polls = [track[0]];
-        for (int index = 1; index < track.Count; index++)
-        {
-            TrackPoint before = track[index - 1];
-            TrackPoint next = track[index];
-            if (Geo.DistanceMiles(before.Latitude, before.Longitude, next.Latitude, next.Longitude) <= Tuning.ParkedRadiusMiles)
-            {
-                for (int at = before.SecondsBeforeArrival - poll; at > next.SecondsBeforeArrival + (poll / 2); at -= poll)
-                {
-                    polls.Add(before with { SecondsBeforeArrival = at });
-                }
-            }
-
-            polls.Add(next);
-        }
-
-        return polls;
     }
 
     /// <summary>
@@ -200,42 +177,19 @@ public static class AccuracyReplay
         PredictionEngine.Holds(fresh.Error - held, fresh.Low - held, fresh.High - held);
 
     /// <summary><c>PredictionEngine.RouteArrival</c> from the fix at <paramref name="index"/>.</summary>
-    private static Estimate? RouteEstimate(IReadOnlyList<TrackPoint> track, int index, List<RunArrival> earlier)
+    private static Estimate? RouteEstimate(
+        IReadOnlyList<TrackPoint> track,
+        int index,
+        IReadOnlyList<IReadOnlyList<TrackPoint>> earlier,
+        Dictionary<int, int?[]?> memo)
     {
-        double? heading = Geo.HeadingOf([.. track.Take(index + 1).Select(point => point.Position)]);
-        if (heading is null)
+        if (RouteEstimator.Estimate(track, index, earlier, memo) is not RouteEstimator.Reading route)
         {
             return null;
         }
 
-        TrackPoint here = track[index];
-        int elapsed = track[0].SecondsBeforeArrival - here.SecondsBeforeArrival;
-        List<int> left = [];
-        foreach (RunArrival past in earlier.Where(past => past.Track.Count >= 2))
-        {
-            if (RouteMatcher.NearestRemaining(
-                past.Track, here.Latitude, here.Longitude, elapsed, RouteMatcher.MatchRadiusMiles, heading) is int remaining)
-            {
-                left.Add(remaining);
-            }
-        }
-
-        if (left.Count < RouteMatcher.MinimumRouteSamples)
-        {
-            return null;
-        }
-
-        left.Sort();
-        (IReadOnlyList<int> usual, _) = Statistics.RejectOutliers(left, Statistics.OutlierFloorMinutes * 60);
-        int middle = Statistics.Median(usual);
-        if (middle <= 0)
-        {
-            return null;
-        }
-
-        int floor = (int)Tuning.RouteBandFloor.TotalSeconds;
-        int at = here.SecondsBeforeArrival;
-        return new Estimate(middle - at, Math.Min(usual[0], middle - floor) - at, Math.Max(usual[^1], middle + floor) - at);
+        int at = track[index].SecondsBeforeArrival;
+        return new Estimate(route.Remaining - at, route.Low - at, route.High - at);
     }
 
     /// <summary>
