@@ -30,7 +30,14 @@ public static class AccuracyReplay
     /// <summary>One poll's estimate, as error against the real arrival, with its range. Seconds.</summary>
     private readonly record struct Estimate(int Error, int? Low, int? High);
 
-    public static IReadOnlyList<AccuracyPoint> Rebuild(RunArrival run, IEnumerable<RunArrival> history, LocalClock clock)
+    /// <param name="bridge">
+    /// How long a route estimate may stand in for a route match that dropped
+    /// out (<see cref="Tuning.RouteDropoutBridge"/> since 14 Nov). Zero, the
+    /// default, replays a past run as the estimate then worked, which is what
+    /// the phone showed; the rebuilt curves are history, not a forecast.
+    /// </param>
+    public static IReadOnlyList<AccuracyPoint> Rebuild(
+        RunArrival run, IEnumerable<RunArrival> history, LocalClock clock, int bridge = 0)
     {
         IReadOnlyList<TrackPoint> track = run.Track;
         if (track.Count < 2)
@@ -47,10 +54,21 @@ public static class AccuracyReplay
         // What was showing after each poll, oldest first.
         List<(int SecondsBefore, int Error)> shown = [];
         int? held = null;
+        (int At, Estimate Estimate)? lastRoute = null;
         for (int index = 0; index < track.Count; index++)
         {
             int at = track[index].SecondsBeforeArrival;
-            Estimate? estimate = RouteEstimate(track, index, earlier) ?? AnchorEstimate(run, earlier, at) ?? clockEstimate;
+            Estimate? route = RouteEstimate(track, index, earlier);
+            if (route is Estimate matched)
+            {
+                lastRoute = (at, matched);
+            }
+            else if (lastRoute is (int when, Estimate before) && when - at <= bridge && before.Error > -at)
+            {
+                route = before;
+            }
+
+            Estimate? estimate = route ?? AnchorEstimate(run, earlier, at) ?? clockEstimate;
             if (estimate is not Estimate fresh)
             {
                 continue;

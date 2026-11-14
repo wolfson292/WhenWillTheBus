@@ -209,6 +209,21 @@ public static class Tuning
     /// </remarks>
     public static readonly TimeSpan ArrivalHysteresis = TimeSpan.FromSeconds(120);
 
+    /// <summary>
+    /// How long the last route estimate stands in when the route match drops
+    /// out mid-run, before the rungs and the clock take over.
+    /// </summary>
+    /// <remarks>
+    /// A single fix the match cannot place -- a turn the past journeys took
+    /// another way -- used to drop straight to the usual time of day. On
+    /// 5 Nov the bus came 17 minutes after it, and the estimate jumped 15
+    /// minutes early for a poll at 23 and again at 11 minutes out. Replayed
+    /// over 58 runs, two minutes bridges six of the ten runs that did this and
+    /// changes nothing at 15, 10, 5 or 3 minutes out; longer barely helps, and
+    /// a longer gap is likelier a bus that has really left the usual route.
+    /// </remarks>
+    public static readonly TimeSpan RouteDropoutBridge = TimeSpan.FromMinutes(2);
+
     /// <summary>Below this, nothing is worth republishing however tight the band gets.</summary>
     public static readonly TimeSpan ArrivalHysteresisFloor = TimeSpan.FromSeconds(30);
 

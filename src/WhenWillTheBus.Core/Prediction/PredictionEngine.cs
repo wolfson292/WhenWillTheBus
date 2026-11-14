@@ -45,6 +45,9 @@ public sealed class PredictionEngine(LocalClock clock)
 
     private const int PredictionLogLimit = 256;
 
+    /// <summary>Each run's last route estimate and when it was made, to bridge a dropout.</summary>
+    private readonly Dictionary<RunKey, (DateTimeOffset At, RouteEstimate Estimate)> _lastRoute = [];
+
     public LocalClock Clock { get; } = clock;
 
     /// <summary>Every arrival learned for a rider, oldest first.</summary>
@@ -396,7 +399,7 @@ public sealed class PredictionEngine(LocalClock clock)
             // 1. Where the bus has got to along the route beats both the rung
             //    ladder and the clock, because it is the only one of the three
             //    that reconsiders on every position report.
-            RouteEstimate? onRoute = RouteArrival(student, run, now);
+            RouteEstimate? onRoute = RouteBridged(student, run, now);
             if (onRoute is not null && !arrived && IsWatching(student, run, now))
             {
                 candidates.Add(new ArrivalPrediction
@@ -708,6 +711,36 @@ public sealed class PredictionEngine(LocalClock clock)
             remainders.Count,
             observed.AddSeconds(Math.Min(usual[0], middle - floor)),
             observed.AddSeconds(Math.Max(usual[^1], middle + floor)));
+    }
+
+    /// <summary>
+    /// The route estimate, or for up to <see cref="Tuning.RouteDropoutBridge"/>
+    /// after the match drops out, the last one it made -- which still says
+    /// when the bus is due, where the usual time of day may be a quarter of an
+    /// hour away from it on a late day.
+    /// </summary>
+    private RouteEstimate? RouteBridged(Student student, Run run, DateTimeOffset now)
+    {
+        RunKey key = new(student.ChildId, run, Clock.DateOf(now));
+        if (RouteArrival(student, run, now) is RouteEstimate matched)
+        {
+            _lastRoute[key] = (now, matched);
+            foreach (RunKey stale in _lastRoute.Keys.Where(other => other.Day != key.Day).ToList())
+            {
+                _lastRoute.Remove(stale);
+            }
+
+            return matched;
+        }
+
+        // Only a CURRENT fix the match could not place. A stale or inactive
+        // feed is not a bus off the usual road, and has its own handling.
+        return _latest.GetValueOrDefault(student.ChildId) is { Status: BusStatusKind.Current, Bus: not null }
+            && _lastRoute.TryGetValue(key, out (DateTimeOffset At, RouteEstimate Estimate) last)
+            && now - last.At <= Tuning.RouteDropoutBridge
+            && last.Estimate.Arrival > now
+                ? last.Estimate
+                : null;
     }
 
     private readonly record struct AnchorEstimate(
