@@ -290,11 +290,16 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
             return false;
         }
 
+        // Until the scan that ends the ride. On an early dismissal that comes
+        // two hours before the usual window opens, and there is nothing to
+        // watch in between.
         DateTimeOffset boarded = pickup.Timestamp;
+        ScanEvent? dropoff = student.LastScanOf(ScanKind.Dropoff);
         return Clock.DateOf(boarded) == Clock.DateOf(now)
             && Clock.RunOf(boarded) == run
             && boarded <= now
-            && now <= window.Value.End;
+            && now <= window.Value.End
+            && (dropoff is null || dropoff.Timestamp < boarded);
     }
 
     // ------------------------------------------------------------- predicting
@@ -336,9 +341,19 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
         // promoted, and the bus sitting at the stop was learned again on every
         // poll -- twenty copies of 28 Oct in ten minutes, each pushing an older
         // afternoon out of the history.
-        return aboard && !AlreadyArrived(student.ChildId, run, day)
-            ? (window.Value.Start, window.Value.End + Tuning.LateRideGrace)
-            : window;
+        //
+        // BACK TO THE BOARDING as well as on past the end. On an early
+        // dismissal the bus is home two hours before the usual window opens,
+        // and an arrival outside the window is not an arrival: the ride would
+        // never end, and never be learned. School is an hour's drive from the
+        // stop, so a boarding there cannot be mistaken for a pass of it.
+        if (!aboard || AlreadyArrived(student.ChildId, run, day))
+        {
+            return window;
+        }
+
+        DateTimeOffset from = pickup!.Timestamp < window.Value.Start ? pickup.Timestamp : window.Value.Start;
+        return (from, window.Value.End + Tuning.LateRideGrace);
     }
 
     /// <summary>Predict when the bus next reaches this rider's stop.</summary>
@@ -370,7 +385,8 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
                 && ParkedOn(student.ChildId, run, now) is (DateTimeOffset since, double parkedMiles))
             {
                 RouteEstimate? fromHere = RouteArrival(student, run, now);
-                DateTimeOffset usual = Clock.AtLocal(Clock.DateOf(now), learned ?? scheduled.Value);
+                DateTimeOffset usual = RideHomeFrom(student, run, now)?.Arrival
+                    ?? Clock.AtLocal(Clock.DateOf(now), learned ?? scheduled.Value);
                 if (usual < now)
                 {
                     usual = now;
@@ -463,6 +479,15 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
                 DateOnly day = Clock.DateOf(now).AddDays(offset);
                 DateTimeOffset moment = Clock.AtLocal(day, predicted);
 
+                // Aboard the bus home, the boarding says more than the time
+                // of day does: the usual ride on from when it began.
+                (DateTimeOffset Arrival, DateTimeOffset Earliest, DateTimeOffset Latest)? ride =
+                    offset == 0 ? RideHomeFrom(student, run, now) : null;
+                if (ride is not null)
+                {
+                    moment = ride.Value.Arrival;
+                }
+
                 // A time that has gone by still counts while today's window is
                 // open and the bus has not come. Rolling on to tomorrow at that
                 // point is what made the afternoon of 15 Sep flap: the estimate
@@ -483,8 +508,8 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
                     {
                         Run = run,
                         Arrival = moment,
-                        Earliest = haveSpan ? Clock.AtLocal(day, span.Earliest) : null,
-                        Latest = haveSpan ? Clock.AtLocal(day, span.Latest) : null,
+                        Earliest = ride?.Earliest ?? (haveSpan ? Clock.AtLocal(day, span.Earliest) : null),
+                        Latest = ride?.Latest ?? (haveSpan ? Clock.AtLocal(day, span.Latest) : null),
                         Source = learned is not null ? PredictionSource.Learned : PredictionSource.Scheduled,
                         Basis = learned is not null ? PredictionBasis.Historical : PredictionBasis.Scheduled,
                         Samples = samples,
@@ -1087,6 +1112,64 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
             new TimeOnly(kept[^1] / 60, kept[^1] % 60));
 
         return (new TimeOnly(middle / 60, middle % 60), kept.Count, spread, excluded);
+    }
+
+    /// <summary>
+    /// When the bus home is due going by WHEN THE RIDER BOARDED: the boarding
+    /// scan plus the usual length of the ride. Null unless the rider is aboard
+    /// the bus home now and enough rides have been timed.
+    /// </summary>
+    /// <remarks>
+    /// The usual time of day is right while school lets out when it usually
+    /// does. On an early dismissal -- 18 Dec 2026 is the first on the calendar
+    /// -- the rider boards about two hours early and the usual time would say
+    /// "home at 5:20" to a child who is home by half past three. How early is
+    /// not something the calendar says, and a storm closes school early with
+    /// no calendar at all, so nothing here asks what kind of day it is: the
+    /// scan is the fact.
+    ///
+    /// Replayed over the nineteen afternoons to 3 Dec with a boarding scan and
+    /// three earlier rides to go by, the boarding plus the usual ride was
+    /// typically 4.5 minutes out against 5.5 for the usual time of day, and
+    /// 5.8 against 8.8 on average, so it is used on every afternoon and not
+    /// only the early ones.
+    /// </remarks>
+    public (DateTimeOffset Arrival, DateTimeOffset Earliest, DateTimeOffset Latest)? RideHomeFrom(
+        Student student, Run run, DateTimeOffset now)
+    {
+        if (run != Run.Pm)
+        {
+            return null;
+        }
+
+        ScanEvent? pickup = student.LastScanOf(ScanKind.Pickup);
+        ScanEvent? dropoff = student.LastScanOf(ScanKind.Dropoff);
+        if (pickup is null
+            || pickup.Timestamp > now
+            || Clock.DateOf(pickup.Timestamp) != Clock.DateOf(now)
+            || Clock.RunOf(pickup.Timestamp) != Run.Pm
+            || (dropoff is not null && dropoff.Timestamp >= pickup.Timestamp))
+        {
+            return null;
+        }
+
+        List<int> rides = ArrivalsFor(student.ChildId)
+            .Where(past => past.Run == Run.Pm && !past.Substitute && past.Boarded is not null && past.Boarded < past.Arrival)
+            .TakeLast(Tuning.UsualTimeRuns)
+            .Select(past => (int)(past.Arrival - past.Boarded!.Value).TotalSeconds)
+            .Order()
+            .ToList();
+
+        if (rides.Count < Tuning.RideHomeMinRuns)
+        {
+            return null;
+        }
+
+        (IReadOnlyList<int> kept, _) = Statistics.RejectOutliers(rides, Statistics.OutlierFloorMinutes * 60);
+        return (
+            pickup.Timestamp.AddSeconds(Statistics.Median(kept)),
+            pickup.Timestamp.AddSeconds(kept[0]),
+            pickup.Timestamp.AddSeconds(kept[^1]));
     }
 
     /// <summary>

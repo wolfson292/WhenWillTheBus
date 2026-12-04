@@ -329,6 +329,13 @@ public static class Tuning
     /// </remarks>
     public const int UsualTimeRuns = 5;
 
+    /// <summary>
+    /// Timed rides home needed before the boarding scan plus the usual ride
+    /// stands in for the usual time of day. Three, as for every other median
+    /// here: two cannot say which of them is the odd one.
+    /// </summary>
+    public const int RideHomeMinRuns = 3;
+
     /// <summary>Half a mile: far enough that a walk across school grounds does not count.</summary>
     public const double AboardMovedMiles = 0.5;
 
