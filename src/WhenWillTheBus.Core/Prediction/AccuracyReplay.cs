@@ -232,7 +232,8 @@ public static class AccuracyReplay
             return null;
         }
 
-        List<int> minutes = [.. earlier.Select(past => (int)clock.ToLocal(past.Arrival).TimeOfDay.TotalMinutes).Order()];
+        // Newest first, as Trace hands them over: the same recent runs LearnedTime reads.
+        List<int> minutes = [.. earlier.Take(Tuning.UsualTimeRuns).Select(past => (int)clock.ToLocal(past.Arrival).TimeOfDay.TotalMinutes).Order()];
         (IReadOnlyList<int> kept, _) = Statistics.RejectOutliers(minutes);
         int arrived = (int)clock.ToLocal(run.Arrival).TimeOfDay.TotalSeconds;
         return new Estimate(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using WhenWillTheBus.Core.Api;
+using WhenWillTheBus.Core.Calendar;
 using WhenWillTheBus.Core.Model;
 
 namespace WhenWillTheBus.Core.Prediction;
@@ -21,7 +22,7 @@ namespace WhenWillTheBus.Core.Prediction;
 /// poll. Asked in one place that all three share, it cannot be forgotten by
 /// whichever branch is added next.
 /// </remarks>
-public sealed class PredictionEngine(LocalClock clock)
+public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar = null)
 {
     private readonly record struct RunKey(long ChildId, Run Run, DateOnly Day);
 
@@ -49,6 +50,12 @@ public sealed class PredictionEngine(LocalClock clock)
     private readonly Dictionary<RunKey, (DateTimeOffset At, RouteEstimate Estimate, double? Miles)> _lastRoute = [];
 
     public LocalClock Clock { get; } = clock;
+
+    /// <summary>
+    /// The days the district has no school. Only the CLOCK estimate asks: a
+    /// bus that is seen on such a day is still followed by its route.
+    /// </summary>
+    public SchoolCalendar Calendar { get; } = calendar ?? SchoolCalendar.None;
 
     /// <summary>Every arrival learned for a rider, oldest first.</summary>
     public IReadOnlyList<RunArrival> ArrivalsFor(long childId) =>
@@ -466,6 +473,7 @@ public sealed class PredictionEngine(LocalClock clock)
 
                 if ((moment > now || overdue)
                     && service.Contains(MondayIsZero(day.DayOfWeek))
+                    && !Calendar.IsClosed(day)
                     && !AlreadyArrived(student.ChildId, run, day))
                 {
                     _bounds.TryGetValue((student.ChildId, run), out (TimeOnly Earliest, TimeOnly Latest) span);
@@ -1044,6 +1052,9 @@ public sealed class PredictionEngine(LocalClock clock)
     /// The typical arrival for a run, its spread, and how many days were cut.
     /// </summary>
     /// <remarks>
+    /// Read from the most recent <see cref="Tuning.UsualTimeRuns"/> runs only,
+    /// so a change of timetable is followed within days and not weeks.
+    ///
     /// Badly late days are discarded before the median is taken. The median
     /// already resists them, but they would still widen the reported spread and,
     /// if several accumulated, drag the prediction — so they are excluded from
@@ -1053,6 +1064,7 @@ public sealed class PredictionEngine(LocalClock clock)
     {
         List<int> times = ArrivalsFor(childId)
             .Where(past => past.Run == run && !past.Substitute)
+            .TakeLast(Tuning.UsualTimeRuns)
             .Select(past =>
             {
                 DateTime local = Clock.ToLocal(past.Arrival);

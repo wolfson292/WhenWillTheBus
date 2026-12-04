@@ -6,6 +6,7 @@ using System.Text;
 using Microsoft.Extensions.Options;
 using WhenWillTheBus.Core;
 using WhenWillTheBus.Core.Api;
+using WhenWillTheBus.Core.Calendar;
 using WhenWillTheBus.Core.Model;
 using WhenWillTheBus.Core.Notifications;
 using WhenWillTheBus.Core.Prediction;
@@ -68,7 +69,7 @@ builder.Services.AddSingleton(provider =>
 });
 
 builder.Services.AddSingleton(provider =>
-    new PredictionEngine(provider.GetRequiredService<LocalClock>()));
+    new PredictionEngine(provider.GetRequiredService<LocalClock>(), SchoolCalendar.LeeCounty));
 
 builder.Services.AddHttpClient<WheresTheBusClient>(http =>
     {

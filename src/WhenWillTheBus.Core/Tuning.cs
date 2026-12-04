@@ -311,6 +311,24 @@ public static class Tuning
     /// </summary>
     public const int ArrivalHistoryLimit = 30;
 
+    /// <summary>
+    /// How many of the most recent runs the usual time of day is the median
+    /// of. Fewer than are kept, because the timetable moves.
+    /// </summary>
+    /// <remarks>
+    /// It was all thirty kept runs. From 16 Nov the morning bus came at
+    /// 07:46-07:50 where it had come around 08:00, and three weeks later the
+    /// usual time still read 07:58: ten school mornings each 9 to 13 minutes
+    /// late until the bus showed itself, about five minutes before it came.
+    /// Replayed over every run to 4 Dec, the last five were typically 3.4
+    /// minutes out in the morning against 6.0 and within half a minute by the
+    /// fourth morning of the new time, and 2.9 against 3.6 in the afternoon.
+    /// Eight and ten did worse than five on both runs. An odd number, so the
+    /// median is a time the bus actually came, and two odd days in a week
+    /// still leave three to outvote them.
+    /// </remarks>
+    public const int UsualTimeRuns = 5;
+
     /// <summary>Half a mile: far enough that a walk across school grounds does not count.</summary>
     public const double AboardMovedMiles = 0.5;
 
