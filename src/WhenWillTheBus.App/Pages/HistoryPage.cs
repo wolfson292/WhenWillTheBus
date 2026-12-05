@@ -2,7 +2,9 @@
 
 using System.ComponentModel;
 using WhenWillTheBus.App.Services;
+using WhenWillTheBus.App.Views;
 using WhenWillTheBus.Core.Model;
+using WhenWillTheBus.Core.Prediction;
 
 namespace WhenWillTheBus.App.Pages;
 
@@ -75,6 +77,17 @@ public sealed class HistoryPage : ContentPage
             if (accuracy is not null)
             {
                 _body.Children.Add(accuracy);
+            }
+
+            IReadOnlyList<AccuracyRow> curve = AccuracyCurve.Build(run.Arrivals);
+            if (curve.Count >= 2)
+            {
+                int rebuilt = run.Arrivals.Count(arrival => arrival.Accuracy.Count > 0 && arrival.AccuracyRebuilt);
+                string from = rebuilt > 0 ? $" ({rebuilt} replayed with today's estimate over the bus's track)" : string.Empty;
+                _body.Children.Add(Note(
+                    $"How close the estimate was, minute by minute, over {curve.Max(row => row.Runs)} run(s){from}. "
+                    + "Line: the usual error; shaded: where 8 runs in 10 fell. Late means the bus came first."));
+                _body.Children.Add(new AccuracyGraph(curve));
             }
 
             foreach (RunArrival arrival in run.Arrivals.Take(10))

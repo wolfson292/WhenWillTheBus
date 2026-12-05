@@ -18,6 +18,23 @@ namespace WhenWillTheBus.Core.Api;
 /// </remarks>
 public static class RosterReader
 {
+    /// <summary>What a rider is called when the roster leaves their name out.</summary>
+    public static string Placeholder(long childId) => $"Rider {childId}";
+
+    /// <summary>
+    /// The rider's real name, or null when all there is is blank or the placeholder.
+    /// </summary>
+    /// <remarks>
+    /// One roster read at 23:49 on 9 Nov came back without <c>riderName</c>; the
+    /// placeholder was saved over Willow's name, so when her id changed six hours
+    /// later nothing on file was called Willow and her history stayed behind.
+    /// </remarks>
+    public static string? RealName(long childId, string? name)
+    {
+        string? trimmed = name?.Trim();
+        return string.IsNullOrEmpty(trimmed) || trimmed == Placeholder(childId) ? null : trimmed;
+    }
+
     /// <summary>Join <c>childBuses</c> entries to their <c>allRiders</c> records.</summary>
     public static Dictionary<long, Student> ReadRoster(JsonElement userInfo, JsonElement allRiders)
     {
@@ -110,7 +127,7 @@ public static class RosterReader
         return new Student
         {
             ChildId = childId,
-            Name = rider.String("riderName") ?? $"Rider {childId}",
+            Name = rider.String("riderName") ?? Placeholder(childId),
             StudentId = rider.String("studentId"),
             BusNumber = busNumber,
             RouteNumber = bus.String("routeNo"),

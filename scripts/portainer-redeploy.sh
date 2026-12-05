@@ -21,6 +21,7 @@
 #   scripts/portainer-redeploy.sh --pull magicmovienight # image from a registry
 #   scripts/portainer-redeploy.sh --set-cleanup          # road matching + run review
 #   scripts/portainer-redeploy.sh --set-travel           # drive times to the stop
+#   scripts/portainer-redeploy.sh --set-mqtt             # publish to Home Assistant
 #
 # Configuration, in order of preference:
 #   PORTAINER_URL       e.g. http://192.168.1.143:9000
@@ -39,6 +40,7 @@ SET_MEDIA=0
 SET_ADMIN=0
 SET_CLEANUP=0
 SET_TRAVEL=0
+SET_MQTT=0
 PULL=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -51,6 +53,10 @@ while [ $# -gt 0 ]; do
     # "Can I beat the bus to the stop?" Adds the drive-time settings; the
     # TomTom key, a secret, is left for you to paste into Portainer.
     --set-travel) SET_TRAVEL=1; shift ;;
+    # Home Assistant over MQTT. Creates a broker user on the Mosquitto that
+    # Home Assistant's MQTT integration uses, with a password generated here
+    # and never printed, and adds the four settings to the stack.
+    --set-mqtt) SET_MQTT=1; shift ;;
     # For a stack whose image comes from a REGISTRY rather than being built on
     # the host. Without it Portainer reuses whatever is already pulled, so a
     # redeploy after a CI build quietly redeploys the old image.
@@ -113,8 +119,10 @@ KEY
   exit 1
 }
 
-export PORTAINER_URL="$RESOLVED_URL" PORTAINER_API_KEY="$RESOLVED_KEY" STACK_NAME SET_MEDIA SET_ADMIN SET_CLEANUP SET_TRAVEL PULL
+export PORTAINER_URL="$RESOLVED_URL" PORTAINER_API_KEY="$RESOLVED_KEY" STACK_NAME SET_MEDIA SET_ADMIN SET_CLEANUP SET_TRAVEL SET_MQTT PULL
 export ROADS_URL="${ROADS_URL:-http://${WWTB_HOST:-192.168.3.151}:${WWTB_ROADS_PORT:-5005}}"
+export MQTT_HOST="${MQTT_HOST:-${WWTB_HOST:-192.168.3.151}}" MQTT_USERNAME="${MQTT_USERNAME:-whenwillthebus}"
+export BROKER_SSH="${WWTB_USER:-scottwolf}@${WWTB_HOST:-192.168.3.151}" BROKER_CONTAINER="${BROKER_CONTAINER:-mosquitto_container}"
 
 echo "==> Portainer $PORTAINER_URL"
 
@@ -150,6 +158,18 @@ TRAVEL_BLOCK = """
       # roads server, live traffic from TomTom for one trip when it is asked.
       WWTB_Travel__RoadsUrl: ${ROADS_URL}
       WWTB_Travel__TomTomApiKey: ${TOMTOM_API_KEY}
+      # Live traffic along the bus's route, recorded during each run, from
+      # Apple Maps: the Maps key's id; its .p8 goes in secrets/ as MapsKey.p8.
+      WWTB_Travel__AppleMapsKeyId: ${APPLE_MAPS_KEY_ID}
+"""
+
+MQTT_BLOCK = """
+      # Each rider's bus, published to Home Assistant over MQTT with discovery
+      # (sensor.whenwillthebus_<first name>_*). Blank host turns it off.
+      WWTB_HomeAssistant__Host: ${MQTT_HOST}
+      WWTB_HomeAssistant__Port: ${MQTT_PORT}
+      WWTB_HomeAssistant__Username: ${MQTT_USERNAME}
+      WWTB_HomeAssistant__Password: ${MQTT_PASSWORD}
 """
 
 MEDIA_BLOCK = """
@@ -268,6 +288,66 @@ if os.environ.get("SET_TRAVEL") == "1":
     if "TOMTOM_API_KEY" not in by_name:
         env.append({"name": "TOMTOM_API_KEY", "value": ""})
         print("==> Add TOMTOM_API_KEY in Portainer (Stacks -> whenwillthebus -> Environment) for live traffic")
+
+    # Added on its own, for a stack that had the travel block before Apple Maps.
+    if "WWTB_Travel__AppleMapsKeyId" not in content:
+        anchor = "      WWTB_Travel__TomTomApiKey: ${TOMTOM_API_KEY}\n"
+        if anchor not in content:
+            sys.exit("error: cannot find where to add the Apple Maps key id in the stack file")
+        content = content.replace(
+            anchor, anchor + "      WWTB_Travel__AppleMapsKeyId: ${APPLE_MAPS_KEY_ID}\n", 1)
+        print("==> Adding the Apple Maps key id to the stack file")
+
+    if "APPLE_MAPS_KEY_ID" not in by_name:
+        env.append({"name": "APPLE_MAPS_KEY_ID", "value": os.environ.get("APPLE_MAPS_KEY_ID", "")})
+        if not os.environ.get("APPLE_MAPS_KEY_ID"):
+            print("==> Set APPLE_MAPS_KEY_ID in Portainer, and put MapsKey.p8 in secrets/, for live traffic")
+
+if os.environ.get("SET_MQTT") == "1":
+    if "WWTB_HomeAssistant__Host" not in content:
+        marker = "      Logging__LogLevel__Default:"
+        if marker not in content:
+            sys.exit("error: cannot find where to add the Home Assistant settings in the stack file")
+
+        content = content.replace(marker, MQTT_BLOCK.rstrip() + "\n\n" + marker, 1)
+        print("==> Adding Home Assistant (MQTT) to the stack file")
+
+    by_name = {v.get("name"): v for v in env}
+    for name, value in (("MQTT_HOST", os.environ["MQTT_HOST"]), ("MQTT_PORT", "1883"),
+                        ("MQTT_USERNAME", os.environ["MQTT_USERNAME"])):
+        if name not in by_name:
+            env.append({"name": name, "value": value})
+
+    if by_name.get("MQTT_PASSWORD", {}).get("value"):
+        print("==> A broker password is already set; leaving it and the broker user alone")
+    else:
+        # Generated HERE and handed to the broker on stdin, so it never appears
+        # in a terminal, a shell history, a transcript or a process list on
+        # this machine. The broker's password file is backed up first.
+        import secrets, subprocess
+        password = secrets.token_urlsafe(32)
+        user = os.environ["MQTT_USERNAME"]
+        container = os.environ["BROKER_CONTAINER"]
+        remote = (
+            "set -e; "
+            f"sudo docker exec {container} cp /mosquitto/config/passwords.txt "
+            "/mosquitto/config/passwords.txt.bak-$(date +%Y%m%d%H%M%S); "
+            f"sudo docker exec -i {container} sh -c 'read -r p; "
+            f"mosquitto_passwd -b /mosquitto/config/passwords.txt {user} \"$p\"'; "
+            f"sudo docker kill -s HUP {container} >/dev/null"
+        )
+        result = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", os.environ["BROKER_SSH"], remote],
+            input=password + "\n", text=True, capture_output=True)
+        if result.returncode != 0:
+            sys.exit(f"error: could not create the broker user: {result.stderr.strip()[:300]}")
+
+        by_name = {v.get("name"): v for v in env}
+        if "MQTT_PASSWORD" in by_name:
+            by_name["MQTT_PASSWORD"]["value"] = password
+        else:
+            env.append({"name": "MQTT_PASSWORD", "value": password})
+        print(f"==> Created broker user {user} (password in Portainer: Stacks -> whenwillthebus -> Environment)")
 
 if os.environ.get("SET_MEDIA") == "1" and "WWTB_Media__MovieNightUrl" not in content:
     marker = "      Logging__LogLevel__Default:"

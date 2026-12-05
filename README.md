@@ -289,8 +289,55 @@ show. The worker has never pushed to a real device.
 - A map view for the bus marker.
 - Adaptive scan polling; the 5-minute interval is known to be too slow around
   afternoon loading.
-- The endogenous "pace ratio" for traffic, which the handoff designs but
-  deliberately leaves unbuilt.
+
+**Recording, to be scored**
+
+- Live traffic from Apple Maps along the bus's own route, asked once a minute
+  during each run in legs of about 0.3 mile along a past run's track
+  (`TrafficRecorder`). Two ways of using it are written and tested but not
+  wired in (`TrafficEstimator`): Apple's time plus the stop overhead learned
+  from past runs, and the route estimate plus whatever Apple says is unusual
+  about today's traffic. Score them once there are about 15 runs of each kind
+  recorded from 16 Nov 2026; the ship gate is in `tools/Backtest`:
+
+  ```bash
+  dotnet run --project tools/Backtest -- ~/history-copy.json --earlier --traffic
+  ```
+
+**Tried and rejected**
+
+- The endogenous "pace ratio" for traffic, which the handoff designs.
+  Backtested on 10 Nov 2026 with `tools/Backtest` against 52 recorded runs,
+  each judged only against the others: five minutes out the plain route
+  estimate was typically 1.0 min off (1.7 min at the 90th percentile), and no
+  pace ratio beat it at any horizon. The versions that can push an estimate
+  later took the misses of more than two minutes late from 2 to 4-6, which is
+  the direction that leaves a child on the kerb; the earlier-only version came
+  out even. The pace reading is mostly stops for other children, not traffic.
+  Re-run it with a term of data, or to score any other traffic source:
+
+  ```bash
+  dotnet run --project tools/Backtest -- ~/history-copy.json --earlier
+  ```
+
+- On 14 Nov 2026, replaying 58 runs through `AccuracyReplay` with only the
+  runs before each, against the route estimate as it now stands
+  (`RouteEstimator`: past journeys weighted by pace kept, read at the 0.35
+  quantile). None of these beat it:
+  - Recency: the median weighted towards recent runs (half-life 2 to 16
+    runs). Helped the slow November mornings and cost the September and
+    October ones as much; readings over two minutes late went from 10 to
+    11-13.
+  - Smoothing the estimate over the last two or three polls: late readings
+    10 to 15-16.
+  - Other holds than 45 s earlier / 90 s later (30/60 to 90/90): none did
+    better; each raised the late readings or the changes of the shown time.
+  - Yesterday's error, the day of the week, how late the bus is against its
+    usual time, and when the rider scanned aboard: none explains the error
+    that is left (correlations under 0.4, on 15 to 27 runs).
+  - Nothing tells a crawling morning from a quick one before the bus reaches
+    the crawl, so fifteen minutes out those mornings are still read five to
+    ten minutes early.
 
 ---
 

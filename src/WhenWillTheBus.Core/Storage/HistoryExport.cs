@@ -97,6 +97,8 @@ public static class HistoryExport
                 writer.WriteNumber("error_final", final);
             }
 
+            AccuracyFields.Write(writer, arrival);
+
             if (arrival.Boarded is not null)
             {
                 writer.WriteString("boarded", arrival.Boarded.Value.ToString("O", CultureInfo.InvariantCulture));

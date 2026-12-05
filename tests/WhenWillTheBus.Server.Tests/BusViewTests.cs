@@ -117,6 +117,32 @@ public sealed class BusViewTests
         Assert.Single(BusView.Routes(engine, rider, Run.Pm));
     }
 
+    [Fact]
+    public void AParkedBusSaysSoAndDoesNotTick()
+    {
+        ArrivalPrediction parked = new()
+        {
+            Run = Run.Am,
+            Arrival = new DateTimeOffset(2026, 11, 4, 13, 0, 0, TimeSpan.Zero),
+            Source = PredictionSource.Learned,
+            Basis = PredictionBasis.Historical,
+            Samples = 20,
+            ParkedSince = new DateTimeOffset(2026, 11, 4, 12, 17, 0, TimeSpan.Zero),
+            ParkedMiles = 2.6,
+        };
+
+        JsonElement card = JsonDocument.Parse(JsonSerializer.Serialize(BusView.Card(
+            Rider(), new Journey { Stage = JourneyStage.ToStop, Target = parked.Arrival, JourneyId = "am" },
+            parked, new RiderInfo { DistanceMiles = 2.6, Status = BusStatusKind.Current }, null, Clock,
+            new DateTimeOffset(2026, 11, 4, 12, 40, 0, TimeSpan.Zero)))).RootElement;
+
+        Assert.Equal("bus parked", card.GetProperty("confidence").GetProperty("label").GetString());
+        Assert.Equal(
+            "The bus has been parked 2.6 miles out since 7:17 AM. Showing its usual time until it moves.",
+            card.GetProperty("confidence").GetProperty("text").GetString());
+        Assert.False(card.GetProperty("countdown").GetProperty("ticking").GetBoolean());
+    }
+
     [Theory]
     [InlineData("", "text/html; charset=utf-8")]
     [InlineData("bus.js", "text/javascript; charset=utf-8")]

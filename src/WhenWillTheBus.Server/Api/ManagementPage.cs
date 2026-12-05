@@ -152,7 +152,13 @@ public static class ManagementPage
                 : string.Join(" · ", today.Select(scan =>
                     $"{Escape(scan.Kind.ToString().ToLowerInvariant())} {Time(scan.Timestamp, clock)}")));
 
-            html.Append("</dl></section>");
+            html.Append("</dl>");
+
+            IReadOnlyList<RunArrival> learned = engine.ArrivalsFor(student.ChildId);
+            html.Append("""<h4>How close the estimate was, minute by minute</h4><div class="charts">""");
+            html.Append(AccuracyChart.Render(learned, Run.Am));
+            html.Append(AccuracyChart.Render(learned, Run.Pm));
+            html.Append("""</div><p class="meta"><a href="manage/accuracy">Each day on its own →</a></p></section>""");
         }
     }
 
@@ -345,6 +351,101 @@ public static class ManagementPage
         html.Append("</tbody></table>");
     }
 
+    /// <summary>
+    /// The accuracy graph a day at a time: every day with an arrival listed,
+    /// and the chosen day's runs drawn over the usual band.
+    /// </summary>
+    /// <param name="day">The day to show; the latest with an arrival when null or unknown.</param>
+    public static string RenderAccuracy(
+        IReadOnlyDictionary<long, Student> students, PredictionEngine engine, LocalClock clock, DateOnly? day)
+    {
+        List<(Student Student, IReadOnlyList<RunArrival> Arrivals)> riders =
+            [.. students.Values.Select(student => (student, engine.ArrivalsFor(student.ChildId)))];
+        List<DateOnly> days = [.. riders
+            .SelectMany(rider => rider.Arrivals)
+            .Select(arrival => clock.DateOf(arrival.Arrival))
+            .Distinct()
+            .OrderDescending()];
+        DateOnly? shown = day is DateOnly asked && days.Contains(asked) ? asked : days.Count > 0 ? days[0] : null;
+
+        StringBuilder html = new();
+        html.Append(CultureInfo.InvariantCulture, $"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>When Will The Bus — accuracy by day</title>
+            {Style}
+            </head>
+            <body>
+            <h1>How close the estimate was <span class="sub">day by day</span></h1>
+            <p class="meta"><a href="../manage">← Worker</a></p>
+            """);
+
+        if (shown is not DateOnly selected)
+        {
+            html.Append("""<p class="empty">No arrivals learned yet.</p></body></html>""");
+            return html.ToString();
+        }
+
+        foreach ((Student student, IReadOnlyList<RunArrival> arrivals) in riders)
+        {
+            html.Append(CultureInfo.InvariantCulture, $"""
+                <section class="card">
+                <h3>{Escape(student.Name)} <span class="tag">{Escape(selected.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture))}</span></h3>
+                <div class="charts">
+                """);
+            foreach (Run run in (ReadOnlySpan<Run>)[Run.Am, Run.Pm])
+            {
+                RunArrival? that = arrivals.FirstOrDefault(arrival => arrival.Run == run && clock.DateOf(arrival.Arrival) == selected);
+                html.Append(that is null
+                    ? $"""<figure class="chart"><figcaption>{(run == Run.Am ? "Morning" : "Afternoon")}</figcaption><p class="empty">No arrival recorded.</p></figure>"""
+                    : AccuracyChart.Render(arrivals, run, that, clock.ToLocal(that.Arrival).ToString("h:mm tt", CultureInfo.InvariantCulture)));
+            }
+
+            html.Append("</div></section>");
+        }
+
+        html.Append("""<h2>Days</h2><table><tr><th>Day</th><th>Morning, 5 min out</th><th>Afternoon, 5 min out</th></tr>""");
+        foreach (DateOnly listed in days)
+        {
+            RunArrival?[] runs = [.. ((Run[])[Run.Am, Run.Pm]).Select(run => riders
+                .SelectMany(rider => rider.Arrivals)
+                .FirstOrDefault(arrival => arrival.Run == run && clock.DateOf(arrival.Arrival) == listed))];
+            string label = listed.ToString("ddd d MMM", CultureInfo.InvariantCulture);
+            string chosen = listed == selected ? " class='chosen'" : string.Empty;
+            html.Append(CultureInfo.InvariantCulture, $"""
+                <tr{chosen}>
+                <td><a href="accuracy?day={listed:yyyy-MM-dd}">{Escape(label)}</a></td>
+                <td>{FiveOut(runs[0])}</td><td>{FiveOut(runs[1])}</td>
+                </tr>
+                """);
+        }
+
+        html.Append("</table></body></html>");
+        return html.ToString();
+    }
+
+    /// <summary>A run's five-minute error for the day list, with a mark where the graph has more.</summary>
+    private static string FiveOut(RunArrival? arrival)
+    {
+        if (arrival is null)
+        {
+            return """<span class="id">—</span>""";
+        }
+
+        string graph = arrival.Accuracy.Count == 0 ? string.Empty
+            : arrival.AccuracyRebuilt ? " ·&nbsp;graph (rebuilt)" : " ·&nbsp;graph";
+        return arrival.ErrorAtFiveMinutes switch
+        {
+            null => $"""<span class="id">not scored{graph}</span>""",
+            int error when Math.Abs(error) < 30 => $"on time{graph}",
+            int error when error > 0 => $"""<span class="{(error > 120 ? "warn" : string.Empty)}">{(error / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min late</span>{graph}""",
+            int error => $"{(-error / 60.0).ToString("F1", CultureInfo.InvariantCulture)} min early{graph}",
+        };
+    }
+
     private static void Row(StringBuilder html, string name, string value) =>
         html.Append(CultureInfo.InvariantCulture, $"<dt>{Escape(name)}</dt><dd>{value}</dd>");
 
@@ -425,6 +526,23 @@ public static class ManagementPage
         dt { color: var(--dim); }
         dd { margin: 0; }
         .warn { color: var(--warn); }
+        h4 { font-size: 13px; font-weight: 500; color: var(--dim); margin: 16px 0 6px; }
+        .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+        .chart { margin: 0; }
+        .chart figcaption { font-weight: 500; font-size: 14px; }
+        .chart .dim { color: var(--dim); font-weight: 400; }
+        .chart svg { width: 100%; height: auto; display: block; }
+        .chart .grid { stroke: var(--line); stroke-width: 1; }
+        .chart .zero { stroke: var(--dim); stroke-width: 1; }
+        .chart .axis { fill: var(--dim); font-size: 11px; }
+        .chart .band { fill: #3b82c4; fill-opacity: .28; stroke: none; }
+        .chart .mid { fill: none; stroke: #3b82c4; stroke-width: 2.5; stroke-linejoin: round; }
+        .chart .behind { opacity: .45; }
+        .chart .mid.behind { stroke-width: 1.5; }
+        .chart .day { fill: none; stroke: #e0a020; stroke-width: 2.5; stroke-linejoin: round; }
+        .chart .day.rebuilt { stroke-dasharray: 6 4; }
+        .chart .rec { fill: #e0a020; stroke: var(--card); stroke-width: 1.5; }
+        tr.chosen td { background: var(--tag); }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th { text-align: left; font-weight: 500; color: var(--dim); font-size: 12px;
              text-transform: uppercase; letter-spacing: .05em; }

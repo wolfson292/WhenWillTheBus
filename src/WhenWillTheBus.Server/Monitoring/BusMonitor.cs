@@ -9,7 +9,9 @@ using WhenWillTheBus.Core.Storage;
 using WhenWillTheBus.Server.Cleanup;
 using WhenWillTheBus.Server.Devices;
 using WhenWillTheBus.Server.Media;
+using WhenWillTheBus.Server.HomeAssistant;
 using WhenWillTheBus.Server.LiveActivity;
+using WhenWillTheBus.Server.Travel;
 
 namespace WhenWillTheBus.Server.Monitoring;
 
@@ -31,7 +33,9 @@ public sealed class BusMonitor(
     WheresTheBusClient client,
     PredictionEngine engine,
     LiveActivityPublisher publisher,
+    HomeAssistantPublisher homeAssistant,
     RunAlerter alerter,
+    TrafficRecorder traffic,
     DeviceRegistry registry,
     ClientRegistry clients,
     RequestLog requests,
@@ -136,6 +140,14 @@ public sealed class BusMonitor(
             }
 
             logger.LogInformation("Loaded history for {Count} rider(s)", stored.Count);
+
+            // Runs from before the minute-by-minute record, filled in from their tracks once.
+            int rebuilt = engine.RebuildAccuracy();
+            if (rebuilt > 0)
+            {
+                logger.LogInformation("Rebuilt the accuracy graph for {Count} past run(s)", rebuilt);
+                await SaveHistoryAsync(token, "rebuilt accuracy").ConfigureAwait(false);
+            }
         }
         catch (Exception error) when (error is InvalidDataException or IOException)
         {
@@ -214,6 +226,10 @@ public sealed class BusMonitor(
                 _lastServerTime[student.ChildId] = info.ServerTime;
 
                 engine.Observe(student, info, now);
+
+                // Nothing without a key, and nothing it says changes the
+                // estimate yet; it swallows its own failures.
+                await traffic.RecordAsync(student, now, token).ConfigureAwait(false);
             }
 
             ArrivalPrediction? prediction = engine.PredictNextArrival(student, now);
@@ -238,6 +254,13 @@ public sealed class BusMonitor(
             // admits it has neither. The aboard stages draw a bar from elapsed
             // time and never needed it.
             await publisher
+                .PublishAsync(student, journey, prediction, info, now, token)
+                .ConfigureAwait(false);
+
+            // The same picture for Home Assistant. It swallows its own
+            // failures: a broker being down must never cost a Lock Screen
+            // update.
+            await homeAssistant
                 .PublishAsync(student, journey, prediction, info, now, token)
                 .ConfigureAwait(false);
 
@@ -315,9 +338,16 @@ public sealed class BusMonitor(
             logger.LogWarning("Rider {From} is now {To}; moved their history across", from, to);
         }
 
-        foreach (Student student in fresh.Values)
+        foreach (Student student in fresh.Values.ToList())
         {
-            _names[student.ChildId] = student.Name;
+            // A read that leaves the name out must not forget it: the name is
+            // what finds this rider's history the next time the id changes.
+            string? known = KnownName(student, _names.GetValueOrDefault(student.ChildId));
+            _names[student.ChildId] = known;
+            if (known is not null && known != student.Name)
+            {
+                fresh[student.ChildId] = student with { Name = known };
+            }
         }
 
         _students = fresh;
@@ -395,6 +425,14 @@ public sealed class BusMonitor(
     }
 
     /// <summary>
+    /// The name to keep for a rider: the roster's, unless it left the name out
+    /// and an earlier read had it.
+    /// </summary>
+    public static string? KnownName(Student student, string? previous) =>
+        RosterReader.RealName(student.ChildId, student.Name)
+        ?? RosterReader.RealName(student.ChildId, previous);
+
+    /// <summary>
     /// Which riders with history now appear on the roster under another id.
     /// </summary>
     /// <remarks>
@@ -412,7 +450,7 @@ public sealed class BusMonitor(
 
         foreach (long from in gone)
         {
-            string? name = known[from]?.Trim();
+            string? name = RosterReader.RealName(from, known[from]);
             List<long> matches = name is null
                 ? (gone.Count == 1 && roster.Count == 1 ? [.. roster.Keys] : [])
                 : [.. roster.Values

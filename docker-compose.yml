@@ -17,8 +17,11 @@ services:
       - "8080:8080"
     volumes:
       - ./data:/data
-      # The APNs auth key, read-only. Never bake this into the image.
-      - ./secrets/AuthKey.p8:/run/secrets/AuthKey.p8:ro
+      # The keys, read-only, as the folder (as the running stack mounts it):
+      # AuthKey.p8 for APNs, and MapsKey.p8 for Apple Maps if there is one.
+      # Mounting a file that is not there makes Docker create a directory in
+      # its place. Never bake either into the image.
+      - ./secrets:/run/secrets:ro
     environment:
       WWTB_Api__Key: ${WWTB_API_KEY:?set WWTB_API_KEY in .env}
       WWTB_WheresTheBus__Email: ${WTB_EMAIL:?set WTB_EMAIL in .env}
@@ -43,3 +46,16 @@ services:
       # drive times are empty-road times from the roads server.
       WWTB_Travel__RoadsUrl: ${ROADS_URL:-}
       WWTB_Travel__TomTomApiKey: ${TOMTOM_API_KEY:-}
+      # Live traffic along the bus's route from Apple Maps, recorded once a
+      # minute during each run (history.json "traffic"). Recorded only. Needs
+      # the Maps key's id here and its .p8 at secrets/MapsKey.p8; the team is
+      # APNS_TEAM_ID's. Blank turns it off.
+      WWTB_Travel__AppleMapsKeyId: ${APPLE_MAPS_KEY_ID:-}
+      # Each rider's bus, published to Home Assistant over MQTT with discovery
+      # (sensor.whenwillthebus_<first name>_*). Blank host turns it off. The
+      # password is a secret; scripts/portainer-redeploy.sh --set-mqtt makes
+      # the broker user and sets all four.
+      WWTB_HomeAssistant__Host: ${MQTT_HOST:-}
+      WWTB_HomeAssistant__Port: ${MQTT_PORT:-1883}
+      WWTB_HomeAssistant__Username: ${MQTT_USERNAME:-}
+      WWTB_HomeAssistant__Password: ${MQTT_PASSWORD:-}

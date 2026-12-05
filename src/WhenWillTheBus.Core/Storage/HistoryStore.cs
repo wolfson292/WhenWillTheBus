@@ -166,6 +166,8 @@ public static class HistoryStore
                 writer.WriteNumber("error_final", final);
             }
 
+            AccuracyFields.Write(writer, arrival);
+
             if (arrival.Boarded is not null)
             {
                 writer.WriteString("boarded", arrival.Boarded.Value.ToString("O", CultureInfo.InvariantCulture));
@@ -192,6 +194,33 @@ public static class HistoryStore
             }
 
             writer.WriteEndArray();
+
+            // Only where there is some: most runs, and every run without a key, have none.
+            if (arrival.Traffic.Count > 0)
+            {
+                writer.WriteStartArray("traffic");
+                foreach (TrafficSample sample in arrival.Traffic)
+                {
+                    writer.WriteStartArray();
+                    writer.WriteNumberValue(sample.SecondsBeforeArrival);
+                    writer.WriteNumberValue(sample.TravelSeconds);
+                    writer.WriteNumberValue(sample.NoTrafficSeconds);
+                    writer.WriteNumberValue(sample.DelaySeconds);
+                    writer.WriteNumberValue(Math.Round(sample.Miles, 2));
+                    if (sample.Method != TrafficMethod.Unknown)
+                    {
+                        writer.WriteNumberValue(sample.Method);
+                        writer.WriteNumberValue(sample.Legs);
+                        writer.WriteNumberValue(sample.RouteFrom);
+                        writer.WriteNumberValue(sample.RouteLeft);
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndArray();
+            }
+
             CleanupFields.Write(writer, arrival);
             writer.WriteEndObject();
         }
@@ -256,6 +285,22 @@ public static class HistoryStore
                 }
             }
 
+            List<TrafficSample> traffic = [];
+            foreach (JsonElement sample in item.Array("traffic"))
+            {
+                if (sample.ValueKind == JsonValueKind.Array && sample.GetArrayLength() >= 5)
+                {
+                    JsonElement[] parts = sample.EnumerateArray().ToArray();
+                    bool described = parts.Length >= 9;
+                    traffic.Add(new TrafficSample(
+                        parts[0].GetInt32(), parts[1].GetInt32(), parts[2].GetInt32(), parts[3].GetInt32(), parts[4].GetDouble(),
+                        described ? parts[5].GetInt32() : TrafficMethod.Unknown,
+                        described ? parts[6].GetInt32() : 0,
+                        described ? parts[7].GetInt64() : 0,
+                        described ? parts[8].GetInt32() : 0));
+                }
+            }
+
             arrivals.Add(CleanupFields.Read(item, new RunArrival
             {
                 Run = string.Equals(item.String("run"), "pm", StringComparison.OrdinalIgnoreCase) ? Run.Pm : Run.Am,
@@ -264,12 +309,15 @@ public static class HistoryStore
                 Substitute = item.Bool("substitute"),
                 Legs = legs,
                 Track = track,
+                Traffic = traffic,
                 Recedes = (int)(item.Long("recedes") ?? 0),
                 Stale = (int)(item.Long("stale") ?? 0),
                 Replayed = item.Bool("replayed"),
                 Boarded = TryInstant(item.String("boarded"), out DateTimeOffset boarded) ? boarded : null,
                 ErrorAtFiveMinutes = (int?)item.Long("error_5min"),
                 ErrorAtArrival = (int?)item.Long("error_final"),
+                Accuracy = AccuracyFields.Read(item),
+                AccuracyRebuilt = AccuracyFields.Rebuilt(item),
             }));
         }
 

@@ -140,6 +140,8 @@ public static class HistoryImport
             // Absent from a Home Assistant export, which never recorded it.
             ErrorAtFiveMinutes = (int?)arrival.Long("error_5min"),
             ErrorAtArrival = (int?)arrival.Long("error_final"),
+            Accuracy = AccuracyFields.Read(arrival),
+            AccuracyRebuilt = AccuracyFields.Rebuilt(arrival),
         });
     }
 

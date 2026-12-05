@@ -330,6 +330,7 @@ public sealed class BusPage : ContentPage
             // ticking clock off the timetable or a median reads as a
             // measurement it is not.
             bool ticking = reporting
+                && !prediction.Parked
                 && prediction.Basis is PredictionBasis.Route or PredictionBasis.Approach
                 && moment - now > TimeSpan.Zero
                 && moment - now <= CountdownCeiling;
@@ -397,7 +398,7 @@ public sealed class BusPage : ContentPage
             _dots[i].Color = i < filled ? colour : Theme.Ink600;
         }
 
-        _basis.Text = label;
+        _basis.Text = prediction.Parked ? "bus parked" : label;
         _basis.TextColor = colour == Theme.Bus ? Theme.Bus : Theme.Text;
         _confidence.Text = Confidence(prediction);
 
@@ -717,7 +718,9 @@ public sealed class BusPage : ContentPage
             : arrival.ToLocalTime().ToString("dddd, h:mm tt");
     }
 
-    private static string Confidence(ArrivalPrediction prediction) => prediction.Basis switch
+    private static string Confidence(ArrivalPrediction prediction) => prediction.ParkedSince is DateTimeOffset since
+        ? Parked(prediction, since.ToLocalTime().ToString("h:mm tt"))
+        : prediction.Basis switch
     {
         PredictionBasis.Route =>
             $"Matched against {prediction.RouteSamples} past journey(s) at this point on the route.",
@@ -728,6 +731,13 @@ public sealed class BusPage : ContentPage
             + (prediction.Outliers > 0 ? $", {prediction.Outliers} unusual day(s) set aside." : "."),
         _ => "Published timetable — nothing learned yet, and the timetable can be well out.",
     };
+
+    /// <summary>Said instead of how the time was worked out, while the bus waits.</summary>
+    private static string Parked(ArrivalPrediction prediction, string since) =>
+        $"The bus has been parked {prediction.ParkedMiles:F1} miles out since {since}. "
+        + (prediction.Basis == PredictionBasis.Route
+            ? "It is past its usual time, so this is how long the route takes from there once it moves."
+            : "Showing its usual time until it moves.");
 
     private static string Freshness(RiderInfo info) => info.Status switch
     {

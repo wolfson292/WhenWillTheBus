@@ -20,6 +20,58 @@ public readonly record struct TrackPoint(int SecondsBeforeArrival, double Latitu
 }
 
 /// <summary>
+/// One answer from a live traffic service about the rest of a run: from where
+/// the bus was to the rider's stop, along the route it usually drives.
+/// </summary>
+/// <param name="SecondsBeforeArrival">When it was asked, counted back from the real arrival.</param>
+/// <param name="TravelSeconds">The drive with today's traffic.</param>
+/// <param name="NoTrafficSeconds">The same drive on empty roads.</param>
+/// <param name="DelaySeconds">What the service itself put down to traffic.</param>
+/// <param name="Miles">How long the route it drove was, to catch one it did not follow.</param>
+/// <param name="Method">How the route was put to the service; see <see cref="TrafficMethod"/>.</param>
+/// <param name="Legs">How many legs it was asked as.</param>
+/// <param name="RouteFrom">The arrival of the past run the route was taken from, in Unix seconds; 0 where unknown.</param>
+/// <param name="RouteLeft">
+/// What that past run had left from the matched point, in seconds: the same
+/// road driven on another day, stops and all, against which Apple's time is a
+/// clean measure of the stops.
+/// </param>
+public readonly record struct TrafficSample(
+    int SecondsBeforeArrival,
+    int TravelSeconds,
+    int NoTrafficSeconds,
+    int DelaySeconds,
+    double Miles,
+    int Method = TrafficMethod.Unknown,
+    int Legs = 0,
+    long RouteFrom = 0,
+    int RouteLeft = 0);
+
+/// <summary>A traffic answer as it comes in, before the run's arrival is known.</summary>
+public readonly record struct TrafficReading(
+    int TravelSeconds,
+    int NoTrafficSeconds,
+    int DelaySeconds,
+    double Miles,
+    int Method = TrafficMethod.Unknown,
+    int Legs = 0,
+    long RouteFrom = 0,
+    int RouteLeft = 0);
+
+/// <summary>How a route was put to a traffic service, so answers made differently are never compared.</summary>
+public static class TrafficMethod
+{
+    /// <summary>
+    /// Recorded before the method was: six equal legs, 13 Nov 2026 only, which
+    /// took the short way past the bus's loops.
+    /// </summary>
+    public const int Unknown = 0;
+
+    /// <summary>A leg about every <see cref="Tuning.TrafficLegMiles"/> along a past run's track.</summary>
+    public const int Dense = 2;
+}
+
+/// <summary>
 /// Spherical geometry, and the two measurements the route matcher is built on:
 /// which way something is travelling, and how far it lies from a segment of a
 /// journey somebody already drove.
@@ -176,3 +228,8 @@ public static class Geo
         return (DistanceMiles(latitude, longitude, metLatitude, metLongitude), age);
     }
 }
+
+/// <summary>How wrong the standing estimate was some whole minutes before the bus came.</summary>
+/// <param name="MinutesOut">Minutes before the real arrival; 0 is the last estimate before it.</param>
+/// <param name="ErrorSeconds">Estimate minus arrival: positive means it said LATER than the bus came.</param>
+public readonly record struct AccuracyPoint(int MinutesOut, int ErrorSeconds);

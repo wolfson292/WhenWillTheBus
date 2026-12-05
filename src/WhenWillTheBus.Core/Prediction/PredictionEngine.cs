@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using WhenWillTheBus.Core.Api;
+using WhenWillTheBus.Core.Calendar;
 using WhenWillTheBus.Core.Model;
 
 namespace WhenWillTheBus.Core.Prediction;
@@ -21,7 +22,7 @@ namespace WhenWillTheBus.Core.Prediction;
 /// poll. Asked in one place that all three share, it cannot be forgotten by
 /// whichever branch is added next.
 /// </remarks>
-public sealed class PredictionEngine(LocalClock clock)
+public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar = null)
 {
     private readonly record struct RunKey(long ChildId, Run Run, DateOnly Day);
 
@@ -45,7 +46,16 @@ public sealed class PredictionEngine(LocalClock clock)
 
     private const int PredictionLogLimit = 256;
 
+    /// <summary>Each run's last route estimate and when it was made, to bridge a dropout.</summary>
+    private readonly Dictionary<RunKey, (DateTimeOffset At, RouteEstimate Estimate, double? Miles)> _lastRoute = [];
+
     public LocalClock Clock { get; } = clock;
+
+    /// <summary>
+    /// The days the district has no school. Only the CLOCK estimate asks: a
+    /// bus that is seen on such a day is still followed by its route.
+    /// </summary>
+    public SchoolCalendar Calendar { get; } = calendar ?? SchoolCalendar.None;
 
     /// <summary>Every arrival learned for a rider, oldest first.</summary>
     public IReadOnlyList<RunArrival> ArrivalsFor(long childId) =>
@@ -116,6 +126,40 @@ public sealed class PredictionEngine(LocalClock clock)
     {
         List<RunArrival> merged = Merge(ArrivalsFor(childId), arrivals);
         _arrivals[childId] = TrimPerRun(merged);
+    }
+
+    /// <summary>
+    /// Give every past run with a track but no minute-by-minute error one
+    /// rebuilt from that track. Returns how many were filled in, so the caller
+    /// knows whether there is anything to save.
+    /// </summary>
+    public int RebuildAccuracy()
+    {
+        int filled = 0;
+        foreach ((long childId, List<RunArrival> arrivals) in _arrivals.ToList())
+        {
+            List<RunArrival> rebuilt = [.. arrivals.Select(arrival =>
+            {
+                // A rebuilt curve is redone every start, so a better replay reaches
+                // the runs already rebuilt by an older one; a recorded one never is.
+                if ((arrival.Accuracy.Count > 0 && !arrival.AccuracyRebuilt) || arrival.Track.Count < 2)
+                {
+                    return arrival;
+                }
+
+                IReadOnlyList<AccuracyPoint> points = AccuracyReplay.Rebuild(arrival, arrivals, Clock);
+                if (points.Count == 0 || points.SequenceEqual(arrival.Accuracy))
+                {
+                    return arrival;
+                }
+
+                filled++;
+                return arrival with { Accuracy = points, AccuracyRebuilt = true };
+            })];
+            _arrivals[childId] = rebuilt;
+        }
+
+        return filled;
     }
 
     // ---------------------------------------------------------------- reading
@@ -246,11 +290,16 @@ public sealed class PredictionEngine(LocalClock clock)
             return false;
         }
 
+        // Until the scan that ends the ride. On an early dismissal that comes
+        // two hours before the usual window opens, and there is nothing to
+        // watch in between.
         DateTimeOffset boarded = pickup.Timestamp;
+        ScanEvent? dropoff = student.LastScanOf(ScanKind.Dropoff);
         return Clock.DateOf(boarded) == Clock.DateOf(now)
             && Clock.RunOf(boarded) == run
             && boarded <= now
-            && now <= window.Value.End;
+            && now <= window.Value.End
+            && (dropoff is null || dropoff.Timestamp < boarded);
     }
 
     // ------------------------------------------------------------- predicting
@@ -292,9 +341,19 @@ public sealed class PredictionEngine(LocalClock clock)
         // promoted, and the bus sitting at the stop was learned again on every
         // poll -- twenty copies of 28 Oct in ten minutes, each pushing an older
         // afternoon out of the history.
-        return aboard && !AlreadyArrived(student.ChildId, run, day)
-            ? (window.Value.Start, window.Value.End + Tuning.LateRideGrace)
-            : window;
+        //
+        // BACK TO THE BOARDING as well as on past the end. On an early
+        // dismissal the bus is home two hours before the usual window opens,
+        // and an arrival outside the window is not an arrival: the ride would
+        // never end, and never be learned. School is an hour's drive from the
+        // stop, so a boarding there cannot be mistaken for a pass of it.
+        if (!aboard || AlreadyArrived(student.ChildId, run, day))
+        {
+            return window;
+        }
+
+        DateTimeOffset from = pickup!.Timestamp < window.Value.Start ? pickup.Timestamp : window.Value.Start;
+        return (from, window.Value.End + Tuning.LateRideGrace);
     }
 
     /// <summary>Predict when the bus next reaches this rider's stop.</summary>
@@ -315,10 +374,55 @@ public sealed class PredictionEngine(LocalClock clock)
             // Asked ONCE, here, for all three bases.
             bool arrived = AlreadyArrived(student.ChildId, run, Clock.DateOf(now));
 
+            // 0. A bus PARKED short of the stop is not on its way, wherever it
+            //    stands. Both live bases assume it is moving: the route match
+            //    reads the spot as "this far along" and the answer slides with
+            //    the clock for as long as it stays there. So hold the usual
+            //    time, unless even setting off now could not make it -- then
+            //    the honest answer is how long the route takes from here.
+            if (!arrived
+                && IsWatching(student, run, now)
+                && ParkedOn(student.ChildId, run, now) is (DateTimeOffset since, double parkedMiles))
+            {
+                RouteEstimate? fromHere = RouteArrival(student, run, now);
+                DateTimeOffset usual = RideHomeFrom(student, run, now)?.Arrival
+                    ?? Clock.AtLocal(Clock.DateOf(now), learned ?? scheduled.Value);
+                if (usual < now)
+                {
+                    usual = now;
+                }
+
+                bool routeLater = fromHere is not null && fromHere.Value.Arrival > usual;
+                bool haveSpan = _bounds.TryGetValue((student.ChildId, run), out (TimeOnly Earliest, TimeOnly Latest) span);
+
+                candidates.Add(new ArrivalPrediction
+                {
+                    Run = run,
+                    Arrival = routeLater ? fromHere!.Value.Arrival : usual,
+                    Source = learned is not null || routeLater ? PredictionSource.Learned : PredictionSource.Scheduled,
+                    Basis = routeLater
+                        ? PredictionBasis.Route
+                        : learned is not null ? PredictionBasis.Historical : PredictionBasis.Scheduled,
+                    Samples = samples,
+                    SpreadMinutes = spread,
+                    Outliers = outliers,
+                    Scheduled = scheduled,
+                    RouteSamples = routeLater ? fromHere!.Value.Seen : null,
+                    Earliest = routeLater ? fromHere!.Value.Earliest
+                        : haveSpan ? Clock.AtLocal(Clock.DateOf(now), span.Earliest) : null,
+                    Latest = routeLater ? fromHere!.Value.Latest
+                        : haveSpan ? Clock.AtLocal(Clock.DateOf(now), span.Latest) : null,
+                    Centre = learned ?? scheduled,
+                    ParkedSince = since,
+                    ParkedMiles = parkedMiles,
+                });
+                continue;
+            }
+
             // 1. Where the bus has got to along the route beats both the rung
             //    ladder and the clock, because it is the only one of the three
             //    that reconsiders on every position report.
-            RouteEstimate? onRoute = RouteArrival(student, run, now);
+            RouteEstimate? onRoute = RouteBridged(student, run, now);
             if (onRoute is not null && !arrived && IsWatching(student, run, now))
             {
                 candidates.Add(new ArrivalPrediction
@@ -327,6 +431,7 @@ public sealed class PredictionEngine(LocalClock clock)
                     Arrival = onRoute.Value.Arrival,
                     Source = PredictionSource.Learned,
                     Basis = PredictionBasis.Route,
+                    Closing = ClosingIn(student.ChildId, run, now),
                     Samples = samples,
                     SpreadMinutes = spread,
                     Outliers = outliers,
@@ -350,6 +455,7 @@ public sealed class PredictionEngine(LocalClock clock)
                     Arrival = anchored.Value.Arrival,
                     Source = PredictionSource.Learned,
                     Basis = PredictionBasis.Approach,
+                    Closing = ClosingIn(student.ChildId, run, now),
                     Samples = samples,
                     SpreadMinutes = spread,
                     Outliers = outliers,
@@ -373,6 +479,15 @@ public sealed class PredictionEngine(LocalClock clock)
                 DateOnly day = Clock.DateOf(now).AddDays(offset);
                 DateTimeOffset moment = Clock.AtLocal(day, predicted);
 
+                // Aboard the bus home, the boarding says more than the time
+                // of day does: the usual ride on from when it began.
+                (DateTimeOffset Arrival, DateTimeOffset Earliest, DateTimeOffset Latest)? ride =
+                    offset == 0 ? RideHomeFrom(student, run, now) : null;
+                if (ride is not null)
+                {
+                    moment = ride.Value.Arrival;
+                }
+
                 // A time that has gone by still counts while today's window is
                 // open and the bus has not come. Rolling on to tomorrow at that
                 // point is what made the afternoon of 15 Sep flap: the estimate
@@ -383,6 +498,7 @@ public sealed class PredictionEngine(LocalClock clock)
 
                 if ((moment > now || overdue)
                     && service.Contains(MondayIsZero(day.DayOfWeek))
+                    && !Calendar.IsClosed(day)
                     && !AlreadyArrived(student.ChildId, run, day))
                 {
                     _bounds.TryGetValue((student.ChildId, run), out (TimeOnly Earliest, TimeOnly Latest) span);
@@ -392,8 +508,8 @@ public sealed class PredictionEngine(LocalClock clock)
                     {
                         Run = run,
                         Arrival = moment,
-                        Earliest = haveSpan ? Clock.AtLocal(day, span.Earliest) : null,
-                        Latest = haveSpan ? Clock.AtLocal(day, span.Latest) : null,
+                        Earliest = ride?.Earliest ?? (haveSpan ? Clock.AtLocal(day, span.Earliest) : null),
+                        Latest = ride?.Latest ?? (haveSpan ? Clock.AtLocal(day, span.Latest) : null),
                         Source = learned is not null ? PredictionSource.Learned : PredictionSource.Scheduled,
                         Basis = learned is not null ? PredictionBasis.Historical : PredictionBasis.Scheduled,
                         Samples = samples,
@@ -483,6 +599,45 @@ public sealed class PredictionEngine(LocalClock clock)
         return (five, final);
     }
 
+    /// <summary>
+    /// How wrong the estimate standing each whole minute before the arrival
+    /// was: the last one published at or before that minute, as a parent
+    /// glancing at the phone then would have seen it.
+    /// </summary>
+    /// <remarks>
+    /// Only minutes the log reaches back to: an estimate published at 17:05
+    /// says nothing about what the phone showed at 17:00. Minute 0 is the last
+    /// estimate before the bus came, so the curve always ends at the arrival.
+    /// </remarks>
+    public static IReadOnlyList<AccuracyPoint> Accuracy(
+        IReadOnlyList<(DateTimeOffset At, DateTimeOffset Predicted)> log, DateTimeOffset arrival)
+    {
+        List<(DateTimeOffset At, DateTimeOffset Predicted)> before =
+            [.. log.Where(entry => entry.At <= arrival).OrderBy(entry => entry.At)];
+        List<AccuracyPoint> points = [];
+        for (int minutes = Tuning.AccuracyMinutes; minutes >= 0; minutes--)
+        {
+            DateTimeOffset at = arrival.AddMinutes(-minutes);
+            int standing = before.FindLastIndex(entry => entry.At <= at);
+            if (standing >= 0)
+            {
+                points.Add(new AccuracyPoint(minutes, (int)(before[standing].Predicted - arrival).TotalSeconds));
+            }
+        }
+
+        // Minute 0 is the LAST estimate, even one published seconds before the bus came.
+        if (before.Count > 0 && (points.Count == 0 || points[^1].MinutesOut != 0))
+        {
+            points.Add(new AccuracyPoint(0, (int)(before[^1].Predicted - arrival).TotalSeconds));
+        }
+
+        return points;
+    }
+
+    /// <summary>A run's accuracy if it was recorded live; a rebuilt one always gives way.</summary>
+    private static IReadOnlyList<AccuracyPoint>? Recorded(RunArrival arrival) =>
+        arrival.Accuracy.Count > 0 && !arrival.AccuracyRebuilt ? arrival.Accuracy : null;
+
     private readonly record struct RouteEstimate(
         DateTimeOffset Arrival, int Seen, DateTimeOffset Earliest, DateTimeOffset Latest);
 
@@ -519,49 +674,51 @@ public sealed class PredictionEngine(LocalClock clock)
             ? now - TimeSpan.FromMinutes(info.GpsAgeMinutes.Value)
             : now;
 
-        int? elapsed = null;
-        double? heading = null;
-
-        if (_approach.TryGetValue(new RunKey(student.ChildId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
-            && journey.Track.Count > 0)
+        // Today's journey as it was polled, counted in seconds before the
+        // fix: where the bus has been, which gives the way it is going now --
+        // so a past sample taken on the other side of a U-turn cannot claim
+        // to be where it is -- and how it has been getting along.
+        List<TrackPoint> sofar = [];
+        if (_approach.TryGetValue(new RunKey(student.ChildId, run, Clock.DateOf(now)), out ApproachRecorder? journey))
         {
-            elapsed = (int)(observed - journey.Track[0].When).TotalSeconds;
-
-            // Which way the bus is going right now, so a past sample taken on
-            // the other side of a U-turn cannot claim to be where it is.
-            List<GeoPoint> sofar = journey.Track.Select(point => new GeoPoint(point.Latitude, point.Longitude)).ToList();
-            sofar.Add(bus);
-            heading = Geo.HeadingOf(sofar);
-        }
-
-        List<int> remainders = [];
-        foreach (RunArrival past in ArrivalsFor(student.ChildId))
-        {
-            if (past.Run != run || past.Substitute || past.Track.Count == 0)
+            foreach ((DateTimeOffset when, double latitude, double longitude) in journey.Track)
             {
-                continue;
-            }
-
-            int? left = RouteMatcher.NearestRemaining(
-                past.Track, bus.Latitude, bus.Longitude, elapsed, RouteMatcher.MatchRadiusMiles, heading);
-
-            if (left is not null)
-            {
-                remainders.Add(left.Value);
+                if (when < observed)
+                {
+                    sofar.Add(new TrackPoint((int)(observed - when).TotalSeconds, latitude, longitude));
+                }
             }
         }
 
-        if (remainders.Count < RouteMatcher.MinimumRouteSamples)
+        // NOT FROM A BUS THAT HAS NOT YET BEEN SEEN TO MOVE. A route passes the
+        // same roads both ways, and without a heading a fix on the final
+        // approach road matches the final approach whichever way the bus is
+        // going. On 3 Nov the first fix of the morning came at 07:19, 0.6 miles
+        // out and heading AWAY to a layover; matched with no heading it read as
+        // three minutes from the stop, and the five-minute alert went out for a
+        // bus that arrived at 07:54. The next fix, thirty seconds on, has one.
+        // RouteEstimator answers nothing without a heading, and a bus with no
+        // journey behind it has none.
+        if (sofar.Count == 0)
         {
             return null;
         }
 
-        remainders.Sort();
-        (IReadOnlyList<int> usual, _) = Statistics.RejectOutliers(
-            remainders, Statistics.OutlierFloorMinutes * 60);
-        int middle = Statistics.Median(usual);
+        sofar.Add(new TrackPoint(0, bus.Latitude, bus.Longitude));
+        List<TrackPoint> polls = RouteEstimator.Polls(sofar);
 
-        DateTimeOffset estimate = observed.AddSeconds(middle);
+        List<IReadOnlyList<TrackPoint>> routes = [.. ArrivalsFor(student.ChildId)
+            .Where(past => past.Run == run && !past.Substitute && past.Track.Count > 0)
+            .Select(past => past.Track)];
+
+        // What the past journeys had left from here, weighted towards the
+        // ones today has kept pace with and read a little below the middle.
+        if (RouteEstimator.Estimate(polls, polls.Count - 1, routes) is not RouteEstimator.Reading route)
+        {
+            return null;
+        }
+
+        DateTimeOffset estimate = observed.AddSeconds(route.Remaining);
         if (estimate <= now)
         {
             // By this reckoning the bus is already due, which after a long freeze
@@ -570,13 +727,43 @@ public sealed class PredictionEngine(LocalClock clock)
             return null;
         }
 
-        // Agreement among a handful of past journeys is not certainty.
-        double floor = Tuning.RouteBandFloor.TotalSeconds;
         return new RouteEstimate(
             estimate,
-            remainders.Count,
-            observed.AddSeconds(Math.Min(usual[0], middle - floor)),
-            observed.AddSeconds(Math.Max(usual[^1], middle + floor)));
+            route.Seen,
+            observed.AddSeconds(route.Low),
+            observed.AddSeconds(route.High));
+    }
+
+    /// <summary>
+    /// The route estimate, or for up to <see cref="Tuning.RouteDropoutBridge"/>
+    /// after the match drops out, the last one it made -- which still says
+    /// when the bus is due, where the usual time of day may be a quarter of an
+    /// hour away from it on a late day.
+    /// </summary>
+    private RouteEstimate? RouteBridged(Student student, Run run, DateTimeOffset now)
+    {
+        RunKey key = new(student.ChildId, run, Clock.DateOf(now));
+        double? miles = _latest.GetValueOrDefault(student.ChildId)?.DistanceMiles;
+        if (RouteArrival(student, run, now) is RouteEstimate matched)
+        {
+            _lastRoute[key] = (now, matched, miles);
+            foreach (RunKey stale in _lastRoute.Keys.Where(other => other.Day != key.Day).ToList())
+            {
+                _lastRoute.Remove(stale);
+            }
+
+            return matched;
+        }
+
+        // Only a CURRENT fix the match could not place. A stale or inactive
+        // feed is not a bus off the usual road, and has its own handling.
+        return _latest.GetValueOrDefault(student.ChildId) is { Status: BusStatusKind.Current, Bus: not null }
+            && _lastRoute.TryGetValue(key, out (DateTimeOffset At, RouteEstimate Estimate, double? Miles) last)
+            && now - last.At <= Tuning.RouteDropoutBridge
+            && !(miles > last.Miles + Tuning.RouteDropoutDriftMiles)
+            && last.Estimate.Arrival > now
+                ? last.Estimate
+                : null;
     }
 
     private readonly record struct AnchorEstimate(
@@ -639,13 +826,199 @@ public sealed class PredictionEngine(LocalClock clock)
     }
 
     /// <summary>
+    /// The way the bus will most likely drive from here to the rider's stop:
+    /// the rest of the most recent past journey that passed this spot going
+    /// this way, starting from the bus and ending at the stop. Null when there
+    /// is no run being watched, no current fix, no heading yet, or no past
+    /// journey that came this way.
+    /// </summary>
+    /// <remarks>
+    /// For asking a traffic service about the bus's OWN route. Left to itself
+    /// a router sends a car the fastest way, and a school bus goes round the
+    /// estate collecting children; the traffic on a road it never takes says
+    /// nothing about it. Matched exactly as the route estimate matches, with a
+    /// heading, so a bus heading away to its layover is not handed the final
+    /// approach.
+    ///
+    /// Also says which past run the route came from and what that run had
+    /// left from here, so its answer can be set against the same road driven.
+    /// </remarks>
+    public (Run Run, IReadOnlyList<GeoPoint> Points, DateTimeOffset RouteFrom, int RouteLeft)? RouteAhead(Student student, DateTimeOffset now)
+    {
+        RiderInfo? info = _latest.GetValueOrDefault(student.ChildId);
+        if (info?.Bus is not GeoPoint bus || info.Status != BusStatusKind.Current || student.Stop is not GeoPoint stop)
+        {
+            return null;
+        }
+
+        foreach (Run run in (ReadOnlySpan<Run>)[Run.Am, Run.Pm])
+        {
+            if (!IsWatching(student, run, now)
+                || !_approach.TryGetValue(new RunKey(student.ChildId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+                || journey.Arrived
+                || journey.Track.Count == 0)
+            {
+                continue;
+            }
+
+            List<GeoPoint> sofar = journey.Track.Select(point => new GeoPoint(point.Latitude, point.Longitude)).ToList();
+            sofar.Add(bus);
+            if (Geo.HeadingOf(sofar) is not double heading)
+            {
+                return null;
+            }
+
+            int elapsed = (int)(now - journey.Track[0].When).TotalSeconds;
+            foreach (RunArrival past in ArrivalsFor(student.ChildId)
+                .Where(past => past.Run == run && !past.Substitute && past.Track.Count >= 2)
+                .OrderByDescending(past => past.Arrival))
+            {
+                int? left = RouteMatcher.NearestRemaining(
+                    past.Track, bus.Latitude, bus.Longitude, elapsed, RouteMatcher.MatchRadiusMiles, heading);
+                if (left is null)
+                {
+                    continue;
+                }
+
+                IEnumerable<GeoPoint> rest = past.Track
+                    .Where(point => point.SecondsBeforeArrival < left.Value)
+                    .Select(point => point.Position);
+                List<GeoPoint> route = Thin([bus, .. rest, stop], Tuning.TrafficPointSpacingMiles, Tuning.TrafficPointLimit);
+                return route.Count >= 2 ? (run, route, past.Arrival, left.Value) : null;
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
+    /// <summary>Keep one traffic answer against today's run of this rider, if one is being watched.</summary>
+    public bool RecordTraffic(long childId, Run run, DateTimeOffset when, TrafficReading reading)
+    {
+        if (!_approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(when)), out ApproachRecorder? journey)
+            || journey.Arrived)
+        {
+            return false;
+        }
+
+        journey.AddTraffic(when, reading);
+        return true;
+    }
+
+    /// <summary>The newest traffic answer for today's run, if any.</summary>
+    public (DateTimeOffset When, TrafficReading Reading)? LatestTraffic(long childId, Run run, DateTimeOffset now) =>
+        _approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+            ? journey.LatestTraffic
+            : null;
+
+    /// <summary>When traffic was last asked about for today's run, if ever.</summary>
+    public DateTimeOffset? TrafficAskedAt(long childId, Run run, DateTimeOffset now) =>
+        _approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+            ? journey.TrafficAskedAt
+            : null;
+
+    /// <summary>
+    /// Drop points closer than <paramref name="spacing"/> to the last one kept
+    /// -- a bus waiting at a stop leaves a pile of them -- then every other
+    /// point until there are no more than <paramref name="limit"/>. The first
+    /// and last always stay: they are the bus and the stop.
+    /// </summary>
+    public static List<GeoPoint> Thin(IReadOnlyList<GeoPoint> points, double spacing, int limit)
+    {
+        if (points.Count <= 2)
+        {
+            return [.. points];
+        }
+
+        List<GeoPoint> kept = [points[0]];
+        for (int index = 1; index < points.Count - 1; index++)
+        {
+            if (Geo.DistanceMiles(kept[^1].Latitude, kept[^1].Longitude, points[index].Latitude, points[index].Longitude) >= spacing)
+            {
+                kept.Add(points[index]);
+            }
+        }
+
+        GeoPoint last = points[^1];
+        if (kept.Count > 1
+            && Geo.DistanceMiles(kept[^1].Latitude, kept[^1].Longitude, last.Latitude, last.Longitude) < spacing)
+        {
+            kept.RemoveAt(kept.Count - 1);
+        }
+
+        kept.Add(last);
+
+        while (kept.Count > limit)
+        {
+            kept = kept.Where((_, index) => index == 0 || index == kept.Count - 1 || index % 2 == 0).ToList();
+        }
+
+        return kept;
+    }
+
+    /// <summary>Whether today's approach was last seen getting nearer the stop.</summary>
+    private bool ClosingIn(long childId, Run run, DateTimeOffset now) =>
+        _approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+        && journey.Closing;
+
+    /// <summary>
+    /// Whether the bus has stood still, well short of the stop, for long enough
+    /// to be parked: since when, and how far out.
+    /// </summary>
+    /// <remarks>
+    /// Judged on the fixes the bus was actually SEEN at, never the stale ones
+    /// repeated: a frozen feed is not a bus standing still. Walks back from
+    /// the latest fix for as long as each earlier one lies within
+    /// <see cref="Tuning.ParkedRadiusMiles"/> of it, so the moment the bus
+    /// pulls away the latest fix leaves the cluster and it is moving again.
+    /// </remarks>
+    private (DateTimeOffset Since, double Miles)? ParkedOn(long childId, Run run, DateTimeOffset now)
+    {
+        RiderInfo? info = _latest.GetValueOrDefault(childId);
+        if (info is null
+            || info.Status == BusStatusKind.Inactive
+            || info.DistanceMiles is not double miles
+            || miles <= Tuning.ParkedBeyondMiles)
+        {
+            return null;
+        }
+
+        if (!_approach.TryGetValue(new RunKey(childId, run, Clock.DateOf(now)), out ApproachRecorder? journey)
+            || journey.Arrived
+            || journey.Track.Count < 2)
+        {
+            return null;
+        }
+
+        IReadOnlyList<(DateTimeOffset When, double Latitude, double Longitude)> track = journey.Track;
+        (DateTimeOffset When, double Latitude, double Longitude) last = track[^1];
+        DateTimeOffset since = last.When;
+
+        for (int index = track.Count - 2; index >= 0; index--)
+        {
+            (DateTimeOffset When, double Latitude, double Longitude) earlier = track[index];
+            if (Geo.DistanceMiles(earlier.Latitude, earlier.Longitude, last.Latitude, last.Longitude) > Tuning.ParkedRadiusMiles)
+            {
+                break;
+            }
+
+            since = earlier.When;
+        }
+
+        return last.When - since >= Tuning.ParkedAfter ? (since, miles) : null;
+    }
+
+    /// <summary>
     /// Hold the published arrival still unless the estimate really moved.
     /// </summary>
     /// <remarks>
-    /// THE HOLD IS THE BAND, not a fixed two minutes. A flat tolerance is wrong
-    /// at both ends: far out it is narrower than the real uncertainty and
-    /// republishes noise, and ninety seconds from the stop it is WIDER than the
-    /// whole band, so the figure shown can sit outside the range shown beside it.
+    /// Held only while the new estimate is within <see cref="Tuning.ArrivalHoldEarlier"/>
+    /// earlier or <see cref="Tuning.ArrivalHoldLater"/> later, AND the held
+    /// figure is still inside the band: near the stop the band is narrower
+    /// than any flat tolerance, and the figure shown must not sit outside the
+    /// range shown beside it. The band alone held far too long on a route
+    /// whose band is wide; see <see cref="Tuning.ArrivalHoldLater"/>.
     ///
     /// The band is NOT shifted to match the held arrival. Dragging it to agree
     /// with a held number makes it say something that has not been measured —
@@ -673,21 +1046,29 @@ public sealed class PredictionEngine(LocalClock clock)
         return prediction;
     }
 
-    /// <summary>Whether a held arrival still sits inside what is being claimed.</summary>
-    private static bool CloseEnough(ArrivalPrediction prediction, DateTimeOffset held)
+    /// <summary>Whether a held arrival is still close to the estimate and inside what is being claimed.</summary>
+    private static bool CloseEnough(ArrivalPrediction prediction, DateTimeOffset held) =>
+        Holds(
+            (int)(prediction.Arrival - held).TotalSeconds,
+            prediction.Earliest is DateTimeOffset earliest ? (int)(earliest - held).TotalSeconds : null,
+            prediction.Latest is DateTimeOffset latest ? (int)(latest - held).TotalSeconds : null);
+
+    /// <summary>
+    /// The hold, in seconds relative to the held figure: <paramref name="moved"/>
+    /// is the new estimate minus it, and the band's ends likewise. Shared with
+    /// <see cref="AccuracyReplay"/>, so the replay holds exactly as this does.
+    /// </summary>
+    public static bool Holds(int moved, int? earliest, int? latest)
     {
-        double drift = Math.Abs((prediction.Arrival - held).TotalSeconds);
-        if (drift <= Tuning.ArrivalHysteresisFloor.TotalSeconds)
+        if (Math.Abs(moved) <= Tuning.ArrivalHysteresisFloor.TotalSeconds)
         {
             return true;
         }
 
-        if (prediction.Earliest is null || prediction.Latest is null)
-        {
-            return drift <= Tuning.ArrivalHysteresis.TotalSeconds;
-        }
-
-        return prediction.Earliest <= held && held <= prediction.Latest;
+        bool near = moved < 0
+            ? -moved <= Tuning.ArrivalHoldEarlier.TotalSeconds
+            : moved <= Tuning.ArrivalHoldLater.TotalSeconds;
+        return near && (earliest is not int low || latest is not int high || (low <= 0 && 0 <= high));
     }
 
     // ------------------------------------------------------------- what we know
@@ -696,6 +1077,9 @@ public sealed class PredictionEngine(LocalClock clock)
     /// The typical arrival for a run, its spread, and how many days were cut.
     /// </summary>
     /// <remarks>
+    /// Read from the most recent <see cref="Tuning.UsualTimeRuns"/> runs only,
+    /// so a change of timetable is followed within days and not weeks.
+    ///
     /// Badly late days are discarded before the median is taken. The median
     /// already resists them, but they would still widen the reported spread and,
     /// if several accumulated, drag the prediction — so they are excluded from
@@ -705,6 +1089,7 @@ public sealed class PredictionEngine(LocalClock clock)
     {
         List<int> times = ArrivalsFor(childId)
             .Where(past => past.Run == run && !past.Substitute)
+            .TakeLast(Tuning.UsualTimeRuns)
             .Select(past =>
             {
                 DateTime local = Clock.ToLocal(past.Arrival);
@@ -727,6 +1112,64 @@ public sealed class PredictionEngine(LocalClock clock)
             new TimeOnly(kept[^1] / 60, kept[^1] % 60));
 
         return (new TimeOnly(middle / 60, middle % 60), kept.Count, spread, excluded);
+    }
+
+    /// <summary>
+    /// When the bus home is due going by WHEN THE RIDER BOARDED: the boarding
+    /// scan plus the usual length of the ride. Null unless the rider is aboard
+    /// the bus home now and enough rides have been timed.
+    /// </summary>
+    /// <remarks>
+    /// The usual time of day is right while school lets out when it usually
+    /// does. On an early dismissal -- 18 Dec 2026 is the first on the calendar
+    /// -- the rider boards about two hours early and the usual time would say
+    /// "home at 5:20" to a child who is home by half past three. How early is
+    /// not something the calendar says, and a storm closes school early with
+    /// no calendar at all, so nothing here asks what kind of day it is: the
+    /// scan is the fact.
+    ///
+    /// Replayed over the nineteen afternoons to 3 Dec with a boarding scan and
+    /// three earlier rides to go by, the boarding plus the usual ride was
+    /// typically 4.5 minutes out against 5.5 for the usual time of day, and
+    /// 5.8 against 8.8 on average, so it is used on every afternoon and not
+    /// only the early ones.
+    /// </remarks>
+    public (DateTimeOffset Arrival, DateTimeOffset Earliest, DateTimeOffset Latest)? RideHomeFrom(
+        Student student, Run run, DateTimeOffset now)
+    {
+        if (run != Run.Pm)
+        {
+            return null;
+        }
+
+        ScanEvent? pickup = student.LastScanOf(ScanKind.Pickup);
+        ScanEvent? dropoff = student.LastScanOf(ScanKind.Dropoff);
+        if (pickup is null
+            || pickup.Timestamp > now
+            || Clock.DateOf(pickup.Timestamp) != Clock.DateOf(now)
+            || Clock.RunOf(pickup.Timestamp) != Run.Pm
+            || (dropoff is not null && dropoff.Timestamp >= pickup.Timestamp))
+        {
+            return null;
+        }
+
+        List<int> rides = ArrivalsFor(student.ChildId)
+            .Where(past => past.Run == Run.Pm && !past.Substitute && past.Boarded is not null && past.Boarded < past.Arrival)
+            .TakeLast(Tuning.UsualTimeRuns)
+            .Select(past => (int)(past.Arrival - past.Boarded!.Value).TotalSeconds)
+            .Order()
+            .ToList();
+
+        if (rides.Count < Tuning.RideHomeMinRuns)
+        {
+            return null;
+        }
+
+        (IReadOnlyList<int> kept, _) = Statistics.RejectOutliers(rides, Statistics.OutlierFloorMinutes * 60);
+        return (
+            pickup.Timestamp.AddSeconds(Statistics.Median(kept)),
+            pickup.Timestamp.AddSeconds(kept[0]),
+            pickup.Timestamp.AddSeconds(kept[^1]));
     }
 
     /// <summary>
@@ -886,6 +1329,8 @@ public sealed class PredictionEngine(LocalClock clock)
                 approach.Finish(pending.When);
 
             (int? errorAtFive, int? errorAtArrival) = Score(key, pending.When);
+            IReadOnlyList<AccuracyPoint> accuracy = Accuracy(
+                _predicted.GetValueOrDefault(key) ?? [], pending.When);
             _predicted.Remove(key);
 
             List<RunArrival> history = _arrivals.TryGetValue(key.ChildId, out List<RunArrival>? existing)
@@ -900,11 +1345,13 @@ public sealed class PredictionEngine(LocalClock clock)
                 Substitute = student.SubstituteBus is not null,
                 Legs = legs,
                 Track = track,
+                Traffic = approach.FinishTraffic(pending.When),
                 Recedes = recedes,
                 Stale = stale,
                 Boarded = BoardingFor(student, key.Run, key.Day),
                 ErrorAtFiveMinutes = errorAtFive,
                 ErrorAtArrival = errorAtArrival,
+                Accuracy = accuracy,
             };
 
             // Through Merge, never a plain Add: a bus reaches a stop once per
@@ -965,6 +1412,12 @@ public sealed class PredictionEngine(LocalClock clock)
                 Road = winner.RoadConfidence is null ? loser.Road : winner.Road,
                 RoadConfidence = winner.RoadConfidence ?? loser.RoadConfidence,
                 Review = winner.Review ?? loser.Review,
+                Traffic = winner.Traffic.Count > 0 ? winner.Traffic : loser.Traffic,
+                Accuracy = Recorded(winner) ?? Recorded(loser) ?? (winner.Accuracy.Count > 0 ? winner.Accuracy : loser.Accuracy),
+                AccuracyRebuilt = (Recorded(winner) ?? Recorded(loser)) is null
+                    && (winner.Accuracy.Count > 0 ? winner.AccuracyRebuilt : loser.AccuracyRebuilt),
+                ErrorAtFiveMinutes = winner.ErrorAtFiveMinutes ?? loser.ErrorAtFiveMinutes,
+                ErrorAtArrival = winner.ErrorAtArrival ?? loser.ErrorAtArrival,
             };
         }
 

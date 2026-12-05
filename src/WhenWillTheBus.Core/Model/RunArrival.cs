@@ -79,6 +79,20 @@ public sealed record RunArrival
     public int? ErrorAtFiveMinutes { get; init; }
 
     /// <summary>
+    /// How wrong the estimate standing each whole minute before the arrival
+    /// was, from <see cref="Tuning.AccuracyMinutes"/> out down to the last one
+    /// before the bus came. Positive means late. Empty for a run nobody watched
+    /// or one recorded before 14 Nov 2026.
+    /// </summary>
+    public IReadOnlyList<AccuracyPoint> Accuracy { get; init; } = [];
+
+    /// <summary>
+    /// Whether <see cref="Accuracy"/> was rebuilt afterwards from the track
+    /// (<see cref="AccuracyReplay"/>) rather than recorded from what was shown.
+    /// </summary>
+    public bool AccuracyRebuilt { get; init; }
+
+    /// <summary>
     /// How wrong the LAST estimate before arrival was, in seconds. Positive
     /// means late.
     /// </summary>
@@ -101,6 +115,13 @@ public sealed record RunArrival
     /// and found nothing, so it is not tried again on every pass.
     /// </summary>
     public double? RoadConfidence { get; init; }
+
+    /// <summary>
+    /// What Apple Maps said the rest of the route would take, asked along the way.
+    /// Recorded, never yet used: the estimate only learns from it once a
+    /// backtest says it helps. Empty where there was no key.
+    /// </summary>
+    public IReadOnlyList<TrafficSample> Traffic { get; init; } = [];
 
     /// <summary>What the run turned out to be, once reviewed.</summary>
     public RunReview? Review { get; init; }

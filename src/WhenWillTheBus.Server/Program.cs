@@ -6,6 +6,7 @@ using System.Text;
 using Microsoft.Extensions.Options;
 using WhenWillTheBus.Core;
 using WhenWillTheBus.Core.Api;
+using WhenWillTheBus.Core.Calendar;
 using WhenWillTheBus.Core.Model;
 using WhenWillTheBus.Core.Notifications;
 using WhenWillTheBus.Core.Prediction;
@@ -18,6 +19,7 @@ using WhenWillTheBus.Server.LiveActivity;
 using WhenWillTheBus.Server.Media;
 using WhenWillTheBus.Server.Monitoring;
 using WhenWillTheBus.Server.Travel;
+using WhenWillTheBus.Server.HomeAssistant;
 
 // Container health check.
 //
@@ -67,7 +69,7 @@ builder.Services.AddSingleton(provider =>
 });
 
 builder.Services.AddSingleton(provider =>
-    new PredictionEngine(provider.GetRequiredService<LocalClock>()));
+    new PredictionEngine(provider.GetRequiredService<LocalClock>(), SchoolCalendar.LeeCounty));
 
 builder.Services.AddHttpClient<WheresTheBusClient>(http =>
     {
@@ -144,6 +146,26 @@ builder.Services.AddHttpClient<DriveTimes>(http => http.Timeout = TimeSpan.FromS
 
 // Both places are in its URLs, and TomTom's carries the key.
 builder.Logging.AddFilter("System.Net.Http.HttpClient.DriveTimes", LogLevel.Warning);
+
+// Live traffic along the bus's route from Apple Maps, asked once a minute
+// during a watched run and kept with the run. Recorded only. The team is the
+// one that signs pushes unless told otherwise; the Maps key is its own.
+builder.Services.PostConfigure<TravelOptions>(travel =>
+    travel.AppleMapsTeamId ??= builder.Configuration["Apns:TeamId"]);
+builder.Services.AddHttpClient(AppleMaps.Client, http => http.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<AppleMaps>();
+builder.Services.AddSingleton<TrafficRecorder>();
+
+// Its URLs carry where the bus is.
+builder.Logging.AddFilter($"System.Net.Http.HttpClient.{AppleMaps.Client}", LogLevel.Warning);
+
+// Each rider's bus, published to Home Assistant over MQTT with discovery --
+// what the ha-wheresthebus integration used to poll for itself. Blank host
+// turns it off.
+builder.Services
+    .AddOptions<HomeAssistantOptions>()
+    .Bind(builder.Configuration.GetSection(HomeAssistantOptions.Section));
+builder.Services.AddSingleton<HomeAssistantPublisher>();
 
 builder.Services.AddSingleton<BusMonitor>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<BusMonitor>());
@@ -1032,6 +1054,17 @@ app.MapGet("/manage", async (
             monitor.Students, engine, clients.All, registry.All, clock, started, now, rows),
         "text/html; charset=utf-8");
 });
+
+// /manage's accuracy graph a day at a time. Under /manage, so it asks for the
+// same sign-in, and like it shows no coordinates.
+app.MapGet("/manage/accuracy", (BusMonitor monitor, PredictionEngine engine, LocalClock clock, string? day) =>
+    Results.Content(
+        ManagementPage.RenderAccuracy(
+            monitor.Students,
+            engine,
+            clock,
+            DateOnly.TryParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateOnly asked) ? asked : null),
+        "text/html; charset=utf-8"));
 
 // The app's Bus and Map tabs, for a laptop: https://nas.denlair.com/bus/.
 //

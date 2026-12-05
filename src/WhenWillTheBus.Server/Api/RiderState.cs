@@ -119,6 +119,13 @@ public static class RiderState
                 writer.WriteNull("anchoredAtMiles");
             }
 
+            // Absent while the bus is not parked, so an older app reads nothing new.
+            if (prediction.ParkedSince is DateTimeOffset since)
+            {
+                WriteInstant(writer, "parkedSince", since);
+                writer.WriteNumber("parkedMiles", prediction.ParkedMiles ?? 0);
+            }
+
             writer.WriteEndObject();
         }
 

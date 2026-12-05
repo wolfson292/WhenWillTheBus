@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using WhenWillTheBus.Core;
 using WhenWillTheBus.Core.Api;
+using WhenWillTheBus.Core.Calendar;
 using WhenWillTheBus.Core.Model;
 using WhenWillTheBus.Core.Notifications;
 using WhenWillTheBus.Core.Prediction;
@@ -44,7 +45,7 @@ public sealed class BusService : INotifyPropertyChanged
         _server = server;
         _http = http;
         _clock = new LocalClock(TimeZoneInfo.Local);
-        _engine = new PredictionEngine(_clock);
+        _engine = new PredictionEngine(_clock, SchoolCalendar.LeeCounty);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
