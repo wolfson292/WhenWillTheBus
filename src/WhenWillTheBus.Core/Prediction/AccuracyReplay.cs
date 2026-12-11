@@ -236,8 +236,9 @@ public static class AccuracyReplay
         List<int> minutes = [.. earlier.Take(Tuning.UsualTimeRuns).Select(past => (int)clock.ToLocal(past.Arrival).TimeOfDay.TotalMinutes).Order()];
         (IReadOnlyList<int> kept, _) = Statistics.RejectOutliers(minutes);
         int arrived = (int)clock.ToLocal(run.Arrival).TimeOfDay.TotalSeconds;
+        int reading = run.Run == Run.Am && Tuning.MorningClockReadsEarliest ? kept[0] : Statistics.Median(kept);
         return new Estimate(
-            (Statistics.Median(kept) * 60) - arrived,
+            (reading * 60) - arrived,
             (kept[0] * 60) - arrived,
             (kept[^1] * 60) - arrived);
     }

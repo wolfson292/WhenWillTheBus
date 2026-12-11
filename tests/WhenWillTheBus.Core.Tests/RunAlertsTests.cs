@@ -29,9 +29,52 @@ public sealed class RunAlertsTests
     [Fact]
     public void ParkedBus_HasNotSetOff()
     {
-        RunAlert due = RunAlerts.Due(Approaching(), 3.07, At(7, 51), RunAlert.None);
+        RunAlert due = RunAlerts.Due(Approaching(), 3.07, At(7, 51), RunAlert.GetReady);
 
         Assert.Equal(RunAlert.None, due);
+    }
+
+    /// <summary>
+    /// Ten minutes before the estimate, with the bus not yet seen: from 16 Nov
+    /// it shows itself only five minutes out, so this is the only notice
+    /// longer than that. A bus waiting where it waits has not set off.
+    /// </summary>
+    [Fact]
+    public void TenMinutesBeforeTheEstimate_IsGetReady()
+    {
+        Assert.Equal(RunAlert.GetReady, RunAlerts.Due(Approaching(), 3.07, At(7, 51), RunAlert.None));
+        Assert.Equal(RunAlert.GetReady, RunAlerts.Due(Approaching(), null, At(7, 53), RunAlert.None));
+    }
+
+    [Fact]
+    public void ElevenMinutesBeforeTheEstimate_IsTooSoon() =>
+        Assert.Equal(RunAlert.None, RunAlerts.Due(Approaching(), null, At(7, 50), RunAlert.None));
+
+    /// <summary>Said once, and never after the bus has been seen leaving: "set off" says it already.</summary>
+    [Fact]
+    public void GetReady_IsSaidOnceAndOnlyFirst()
+    {
+        Assert.Equal(RunAlert.None, RunAlerts.Due(Approaching(), null, At(7, 53), RunAlert.GetReady));
+        Assert.Equal(RunAlert.None, RunAlerts.Due(Approaching(), 2.5, At(7, 54), RunAlert.Started));
+    }
+
+    /// <summary>A bus already moving at the ten-minute mark is "on the way", not "get ready".</summary>
+    [Fact]
+    public void ABusAlreadyMoving_IsOnTheWayInstead() =>
+        Assert.Equal(RunAlert.Started, RunAlerts.Due(Approaching(), 2.68, At(7, 53), RunAlert.None));
+
+    /// <summary>Within five minutes before anything was said, the urgent alert goes alone.</summary>
+    [Fact]
+    public void FiveMinutesFirst_SkipsGetReady() =>
+        Assert.Equal(RunAlert.Started | RunAlert.FiveMinutes, RunAlerts.Due(Approaching(), null, At(7, 57), RunAlert.None));
+
+    [Fact]
+    public void GetReady_SaysWhenTheBusIsDue()
+    {
+        (string title, string body) = RunAlerts.TextFor(RunAlert.GetReady, Approaching(), "Willow", EngineFixtures.Clock);
+
+        Assert.Equal("Bus in about 10 minutes", title);
+        Assert.Contains("8:01", body);
     }
 
     [Fact]

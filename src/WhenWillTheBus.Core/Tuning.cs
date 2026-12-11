@@ -115,6 +115,19 @@ public static class Tuning
     /// <summary>How long before the bus is due the "time to go" alert is sent.</summary>
     public static readonly TimeSpan FinalAlertLead = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long before the morning bus is due the "get ready" alert is sent,
+    /// going by the estimate alone.
+    /// </summary>
+    /// <remarks>
+    /// From 16 Nov the morning bus shows itself only about five minutes out,
+    /// so the five-minute alert is also the first sign of it, and it came
+    /// four to five and a half minutes ahead in the week to 11 Dec. Ten
+    /// minutes from the estimate is time to find shoes. Only in the morning:
+    /// in the afternoon the boarding scan is the heads-up, an hour ahead.
+    /// </remarks>
+    public static readonly TimeSpan GetReadyLead = TimeSpan.FromMinutes(10);
+
     /// <summary>How often to ask a traffic service about the rest of a run being watched.</summary>
     /// <remarks>
     /// About 80 a school day at once a minute -- a morning window of twenty
@@ -328,6 +341,26 @@ public static class Tuning
     /// still leave three to outvote them.
     /// </remarks>
     public const int UsualTimeRuns = 5;
+
+    /// <summary>
+    /// Whether the morning CLOCK estimate goes by the earliest of the recent
+    /// runs rather than their middle. The afternoon keeps the middle.
+    /// </summary>
+    /// <remarks>
+    /// Late is the dangerous direction, and in the morning the clock is all
+    /// there is until the bus shows itself five minutes out. Replayed over the
+    /// mornings 30 Nov to 11 Dec with the five runs before each: the middle
+    /// showed the bus more than two minutes later than it came on 5 of 10,
+    /// the earliest on 1 of 10, and never more than five minutes early, at a
+    /// typical 2.8 minutes off against 1.4 -- mostly early, which is waiting
+    /// at the kerb rather than missing the bus. Over the whole term, 4 of 26
+    /// against 11. The second-earliest sat between them on lateness and no
+    /// better on anything else. Afternoons read earlier picks 5 to 11 minutes
+    /// early more often than not, and are mostly timed from the boarding scan
+    /// anyway, so they keep the middle. The usual time SHOWN, and the windows
+    /// that are centred on it, stay the middle in both runs.
+    /// </remarks>
+    public const bool MorningClockReadsEarliest = true;
 
     /// <summary>
     /// How many runs of the same kind, nearest in date, a finished run is

@@ -4,7 +4,7 @@ using WhenWillTheBus.Core.Model;
 
 namespace WhenWillTheBus.Core.Notifications;
 
-/// <summary>The two things worth telling a household about each school run.</summary>
+/// <summary>The things worth telling a household about each school run.</summary>
 [Flags]
 public enum RunAlert
 {
@@ -19,6 +19,12 @@ public enum RunAlert
 
     /// <summary>The bus is five minutes from the stop: time to go out.</summary>
     FiveMinutes = 2,
+
+    /// <summary>
+    /// MORNING ONLY: the bus is due in about ten minutes by the estimate and
+    /// has not been seen setting off. Said only before anything else has been.
+    /// </summary>
+    GetReady = 4,
 }
 
 /// <summary>
@@ -89,6 +95,23 @@ public static class RunAlerts
             || finalDue;
 
         RunAlert due = RunAlert.None;
+
+        // A heads-up from the estimate alone, before the bus can be seen: it
+        // shows itself only about five minutes out now. Between ten and five
+        // minutes, so a bus parked past its time is still silent. Never after anything
+        // else has gone out, and never with it: "set off" and "five minutes"
+        // both already say it, and a second buzz a poll later is noise.
+        bool getReadyDue = morning
+            && sent == RunAlert.None
+            && !underway
+            && journey.Target is not null
+            && journey.Target.Value - now <= Tuning.GetReadyLead
+            && journey.Target.Value - now > Tuning.FinalAlertLead;
+        if (getReadyDue)
+        {
+            return RunAlert.GetReady;
+        }
+
         if (underway && !sent.HasFlag(RunAlert.Started))
         {
             due |= RunAlert.Started;
@@ -134,6 +157,11 @@ public static class RunAlerts
             return home
                 ? ("5 minutes from home", $"{riderName}'s bus is almost at the stop{due}.")
                 : ("5 minutes away", $"{riderName}'s bus is almost here{due}.");
+        }
+
+        if (alert == RunAlert.GetReady)
+        {
+            return ("Bus in about 10 minutes", $"{riderName}'s bus is due{(at is null ? " soon" : $" at {at}")}: time to get ready.");
         }
 
         return home

@@ -55,7 +55,10 @@ public sealed class ParkedBusTests
         Assert.Equal(PredictionBasis.Route, prediction.Basis);
     }
 
-    /// <summary>Standing still is not counting down. It waits at the usual time.</summary>
+    /// <summary>
+    /// Standing still is not counting down. It waits at the clock's time: in
+    /// the morning the earliest of the recent runs (Tuning.MorningClockReadsEarliest).
+    /// </summary>
     [Fact]
     public void AParkedBus_HoldsTheUsualTime()
     {
@@ -69,7 +72,7 @@ public sealed class ParkedBusTests
         Assert.Equal(At(7, 34), prediction.ParkedSince);
         Assert.Equal(2.6, prediction.ParkedMiles);
         Assert.Equal(PredictionBasis.Historical, prediction.Basis);
-        Assert.Equal(At(8, 1), prediction.Arrival);
+        Assert.Equal(At(8, 0), prediction.Arrival);
     }
 
     /// <summary>

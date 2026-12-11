@@ -386,7 +386,7 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
             {
                 RouteEstimate? fromHere = RouteArrival(student, run, now);
                 DateTimeOffset usual = RideHomeFrom(student, run, now)?.Arrival
-                    ?? Clock.AtLocal(Clock.DateOf(now), learned ?? scheduled.Value);
+                    ?? Clock.AtLocal(Clock.DateOf(now), ClockTime(student.ChildId, run, learned, scheduled.Value));
                 if (usual < now)
                 {
                     usual = now;
@@ -469,9 +469,10 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
                 continue;
             }
 
-            // 3. The clock. The median of what this run has actually done,
-            //    falling back to the timetable while nothing has been learned.
-            TimeOnly predicted = learned ?? scheduled.Value;
+            // 3. The clock. What this run has actually done lately -- the
+            //    middle, or in the morning the earliest -- falling back to
+            //    the timetable while nothing has been learned.
+            TimeOnly predicted = ClockTime(student.ChildId, run, learned, scheduled.Value);
             HashSet<int> service = ServiceDays(student.ChildId);
 
             for (int offset = 0; offset < Tuning.DaysAhead; offset++)
@@ -1085,6 +1086,18 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
     /// if several accumulated, drag the prediction — so they are excluded from
     /// the calculation while REMAINING IN HISTORY.
     /// </remarks>
+    /// <summary>
+    /// The time of day the clock estimate goes by: the usual time, except
+    /// that the morning reads the earliest of the same recent runs
+    /// (<see cref="Tuning.MorningClockReadsEarliest"/>). Call after
+    /// <see cref="LearnedTime"/>, which sets the span this reads.
+    /// </summary>
+    private TimeOnly ClockTime(long childId, Run run, TimeOnly? learned, TimeOnly scheduled) =>
+        learned is null ? scheduled
+        : run == Run.Am && Tuning.MorningClockReadsEarliest && _bounds.TryGetValue((childId, run), out (TimeOnly Earliest, TimeOnly Latest) span)
+            ? span.Earliest
+            : learned.Value;
+
     public (TimeOnly? Time, int Samples, int? SpreadMinutes, int Outliers) LearnedTime(long childId, Run run)
     {
         List<int> times = ArrivalsFor(childId)
