@@ -42,6 +42,7 @@ public static class CleanupFields
             writer.WriteStartObject("review");
             writer.WriteString("verdict", Name(review.Verdict));
             writer.WriteString("note", review.Note);
+            writer.WriteNumber("basis", review.Basis);
             writer.WriteEndObject();
         }
     }
@@ -63,13 +64,16 @@ public static class CleanupFields
         if (item.Property("review") is { ValueKind: JsonValueKind.Object } source
             && Parse(source.String("verdict")) is RunVerdict verdict)
         {
-            review = new RunReview(verdict, source.String("note") ?? string.Empty);
+            // Reviews written before the basis was recorded were all on the first.
+            review = new RunReview(verdict, source.String("note") ?? string.Empty, (int)(source.Long("basis") ?? 1));
         }
 
         return arrival with
         {
             Road = road,
-            RoadConfidence = item.Double("road_confidence"),
+            // Clamped as RoadMatcher now clamps: runs matched before it did
+            // can hold OSRM's out-of-range values.
+            RoadConfidence = item.Double("road_confidence") is double confidence ? Math.Clamp(confidence, 0, 1) : null,
             Review = review,
         };
     }

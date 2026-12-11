@@ -39,10 +39,22 @@ public sealed record RunSummary
 
     public required int Compared { get; init; }
 
-    /// <summary>Summarise <paramref name="arrival"/> against the other runs of the same kind.</summary>
+    /// <summary>
+    /// Summarise <paramref name="arrival"/> against the <see cref="Tuning.ReviewPeerRuns"/>
+    /// other runs of the same kind nearest it in date.
+    /// </summary>
+    /// <remarks>
+    /// Not against every run kept: when the route or the timetable moves, a
+    /// term's worth of the old one outvotes the new for weeks, and every run
+    /// on the new one reads as broken. A run reported as a substitute is not
+    /// anyone's usual.
+    /// </remarks>
     public static RunSummary Of(RunArrival arrival, IEnumerable<RunArrival> others, LocalClock clock)
     {
-        List<RunArrival> peers = [.. others.Where(other => other.Run == arrival.Run && other.Arrival != arrival.Arrival)];
+        List<RunArrival> peers = [.. others
+            .Where(other => other.Run == arrival.Run && other.Arrival != arrival.Arrival && !other.Substitute)
+            .OrderBy(other => (other.Arrival - arrival.Arrival).Duration())
+            .Take(Tuning.ReviewPeerRuns)];
 
         DateTime local = clock.ToLocal(arrival.Arrival);
         List<int> usualMinutes = [.. peers

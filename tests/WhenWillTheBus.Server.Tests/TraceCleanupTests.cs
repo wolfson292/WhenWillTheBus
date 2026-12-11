@@ -63,6 +63,20 @@ public sealed class TraceCleanupTests
         Assert.StartsWith("http://roads:5005/match/v1/driving/-81.82277,26.45405;", osrm.Asked.ToString());
     }
 
+    /// <summary>11 Dec: OSRM answered 5.44 for a bus that sat still before setting off.</summary>
+    [Fact]
+    public async Task AConfidencePastOneIsHeldToOne()
+    {
+        Canned osrm = new("""
+            {"code":"Ok","matchings":[
+              {"confidence":5.44,"distance":2173.1,"geometry":{"coordinates":[[-81.82277,26.45405],[-81.82181,26.4529]]}}]}
+            """);
+
+        (_, double confidence) = await Matcher(osrm).MatchAsync(Arrival(), CancellationToken.None);
+
+        Assert.Equal(1.0, confidence);
+    }
+
     /// <summary>Fixes that fit no road are an answer, recorded so the run is not retried forever.</summary>
     [Fact]
     public async Task NoMatchIsAnEmptyRoadAtZero()

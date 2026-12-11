@@ -93,6 +93,25 @@ public sealed class CleanupFieldsTests
         Assert.Equal(RunVerdict.Detour, merged.Review?.Verdict);
     }
 
+    /// <summary>A phone still holding a review on the old basis must not hand it back over the new one.</summary>
+    [Fact]
+    public void AMergeKeepsTheNewerReviewWhicheverRecordWins()
+    {
+        PredictionEngine engine = new(Clock);
+        RunArrival phone = Cleaned() with
+        {
+            Review = new RunReview(RunVerdict.BadGps, "Too short.", Basis: 1),
+            Legs = new Dictionary<int, int> { [0] = 600, [1] = 400, [2] = 300, [3] = 120 },
+        };
+
+        engine.LoadHistory(7, [Cleaned() with { Review = new RunReview(RunVerdict.Usual, "As usual.") }]);
+        engine.LoadHistory(7, [phone]);
+
+        RunArrival merged = Assert.Single(engine.ArrivalsFor(7));
+        Assert.Equal(4, merged.Legs.Count);
+        Assert.Equal(RunVerdict.Usual, merged.Review?.Verdict);
+    }
+
     [Fact]
     public void AmendReplacesJustThatRun()
     {
@@ -109,5 +128,46 @@ public sealed class CleanupFieldsTests
         // A new list: a reader still holding the old one is not disturbed.
         Assert.Null(before.Single(item => item.Run == Run.Am).Review);
         Assert.False(engine.Amend(7, Run.Am, Cleaned().Arrival.AddDays(1), item => item));
+    }
+
+    /// <summary>OSRM can answer past 1; a run stored before that was caught reads back held to 1.</summary>
+    [Fact]
+    public async Task AnOutOfRangeConfidenceReadsAsOne()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"wwtb-cleanup-{Guid.NewGuid():N}.json");
+        try
+        {
+            await HistoryStore.SaveAsync(path, [new StoredRider { ChildId = 7, Arrivals = [Cleaned() with { RoadConfidence = 5.44 }] }]);
+            RunArrival back = Assert.Single(Assert.Single(await HistoryStore.LoadAsync(path)).Arrivals);
+
+            Assert.Equal(1.0, back.RoadConfidence);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>A review stored before its basis was recorded is on the first, so it is done again.</summary>
+    [Fact]
+    public async Task AReviewWithNoBasisIsOnTheFirst()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"wwtb-cleanup-{Guid.NewGuid():N}.json");
+        try
+        {
+            await HistoryStore.SaveAsync(path, [new StoredRider { ChildId = 7, Arrivals = [Cleaned()] }]);
+            string text = await File.ReadAllTextAsync(path);
+            Assert.Contains($"\"basis\":{RunReview.CurrentBasis}", text.Replace(" ", string.Empty));
+            await File.WriteAllTextAsync(path, System.Text.RegularExpressions.Regex.Replace(text, @",\s*""basis""\s*:\s*\d+", string.Empty));
+
+            RunArrival back = Assert.Single(Assert.Single(await HistoryStore.LoadAsync(path)).Arrivals);
+
+            Assert.Equal(1, back.Review?.Basis);
+            Assert.True(back.Review!.Basis < RunReview.CurrentBasis);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 }

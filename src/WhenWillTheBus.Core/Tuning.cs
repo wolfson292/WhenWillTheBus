@@ -330,6 +330,20 @@ public static class Tuning
     public const int UsualTimeRuns = 5;
 
     /// <summary>
+    /// How many runs of the same kind, nearest in date, a finished run is
+    /// reviewed against: its usual time, distance and roads.
+    /// </summary>
+    /// <remarks>
+    /// It was every kept run. From 16 Nov the morning bus showed itself only
+    /// about 1.2 miles out, and every one of those mornings was set against a
+    /// usual distance of 3.5 miles from October and judged "GPS unreliable,
+    /// left off the map" -- twenty mornings in a row, so the new route never
+    /// drew. Nearest in date rather than last, so a backlog run is judged by
+    /// its own weeks, and five for the reason <see cref="UsualTimeRuns"/> is.
+    /// </remarks>
+    public const int ReviewPeerRuns = 5;
+
+    /// <summary>
     /// Timed rides home needed before the boarding scan plus the usual ride
     /// stands in for the usual time of day. Three, as for every other median
     /// here: two cannot say which of them is the odd one.

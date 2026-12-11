@@ -80,8 +80,11 @@ public sealed class RoadMatcher(HttpClient http, IOptions<CleanupOptions> option
         double total = 0;
         foreach (JsonElement matching in root.GetProperty("matchings").EnumerateArray())
         {
+            // OSRM's confidence is meant to be 0 to 1, but it can run past 1
+            // when a bus sits still before setting off: 11 Dec matched at
+            // 5.44, and the review read that as a broken recording.
             double distance = matching.GetProperty("distance").GetDouble();
-            weighted += matching.GetProperty("confidence").GetDouble() * distance;
+            weighted += Math.Clamp(matching.GetProperty("confidence").GetDouble(), 0, 1) * distance;
             total += distance;
 
             foreach (JsonElement point in matching.GetProperty("geometry").GetProperty("coordinates").EnumerateArray())

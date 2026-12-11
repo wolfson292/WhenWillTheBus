@@ -27,4 +27,16 @@ public enum RunVerdict
 /// coordinates. The map uses <see cref="Verdict"/> to leave out runs whose GPS
 /// was garbage, so one frozen morning cannot draw a road the bus never took.
 /// </remarks>
-public sealed record RunReview(RunVerdict Verdict, string Note);
+public sealed record RunReview(RunVerdict Verdict, string Note, int Basis = RunReview.CurrentBasis)
+{
+    /// <summary>
+    /// How runs are compared when reviewed. A review on an older basis is
+    /// done again, so a fix to the comparison reaches the runs it misjudged.
+    /// </summary>
+    /// <remarks>
+    /// 1: against every kept run of the kind. 2: against the nearest five in
+    /// date (<see cref="Tuning.ReviewPeerRuns"/>), and with road-match
+    /// confidence held to 0-1.
+    /// </remarks>
+    public const int CurrentBasis = 2;
+}

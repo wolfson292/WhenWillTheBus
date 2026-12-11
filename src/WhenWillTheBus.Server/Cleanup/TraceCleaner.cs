@@ -18,7 +18,9 @@ namespace WhenWillTheBus.Server.Cleanup;
 ///
 /// Newest first, so today's run is tidied before a backlog from September. A
 /// run is matched once and reviewed once: a failed match is recorded as one
-/// (confidence 0) rather than retried on every pass.
+/// (confidence 0) rather than retried on every pass. A review is done again
+/// only when <see cref="RunReview.CurrentBasis"/> moves past the one it was
+/// made on.
 /// </remarks>
 public sealed class TraceCleaner(
     PredictionEngine engine,
@@ -100,7 +102,7 @@ public sealed class TraceCleaner(
         // After matching where matching runs, so the review sees the road.
         List<RunArrival> due = [.. history
             .Where(arrival => arrival.Track.Count > 1
-                && arrival.Review is null
+                && (arrival.Review is null || arrival.Review.Basis < RunReview.CurrentBasis)
                 && (arrival.RoadConfidence is not null || !roads.Enabled))
             .OrderByDescending(arrival => arrival.Arrival)
             .Take(options.Value.PerPass)];

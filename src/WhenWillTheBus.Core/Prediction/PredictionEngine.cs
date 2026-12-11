@@ -1388,6 +1388,15 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
     /// </remarks>
     private List<RunArrival> Merge(IEnumerable<RunArrival> existing, IEnumerable<RunArrival> fresh)
     {
+        // A review done again on a newer basis replaces the old one whichever
+        // record wins: else a phone holding the old review hands it back, and
+        // the run reads "GPS unreliable" again until it is reviewed once more.
+        static RunReview? Newer(RunReview? first, RunReview? second) =>
+            first is null ? second
+            : second is null ? first
+            : second.Basis > first.Basis ? second
+            : first;
+
         Dictionary<(Run, DateOnly), RunArrival> byRunDay = [];
 
         foreach (RunArrival item in existing.Concat(fresh))
@@ -1411,7 +1420,7 @@ public sealed class PredictionEngine(LocalClock clock, SchoolCalendar? calendar 
                 Replayed = item.Replayed || current.Replayed,
                 Road = winner.RoadConfidence is null ? loser.Road : winner.Road,
                 RoadConfidence = winner.RoadConfidence ?? loser.RoadConfidence,
-                Review = winner.Review ?? loser.Review,
+                Review = Newer(winner.Review, loser.Review),
                 Traffic = winner.Traffic.Count > 0 ? winner.Traffic : loser.Traffic,
                 Accuracy = Recorded(winner) ?? Recorded(loser) ?? (winner.Accuracy.Count > 0 ? winner.Accuracy : loser.Accuracy),
                 AccuracyRebuilt = (Recorded(winner) ?? Recorded(loser)) is null
